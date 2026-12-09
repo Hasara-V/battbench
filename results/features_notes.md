@@ -12,7 +12,8 @@ capacity. They were fixed before any model training.
   the CC voltage curve.
 - **Start voltage 3.86 V (coverage):** dt_cc is undefined when CC charging
   starts above the start voltage, and the CC start voltage rises as cells age (the
-  median is about 3.76-3.81 V for B0005/6/7). Candidates from
+  per-cell median is 3.76-3.81 V
+  for B0005/6/7). Candidates from
   3.70 V to 4.00 V in 0.01 V steps were scanned, and the
   lowest one giving dt_cc on at least 90% of valid charge cycles in
   **every** cell was taken. At 3.85 V the worst cell (B0006) is at 86.2%. Full scan: `results/dt_cc_start_coverage.csv`.
@@ -26,10 +27,14 @@ capacity. They were fixed before any model training.
 
 ## ICA peak: dQ/dV maximum in 3.90-4.15 V
 
-- **Window (curve shape):** the main dQ/dV peak sits at about 3.96-4.09 V and moves to
-  higher voltage with ageing. The window brackets it without reaching the 4.20 V CC
-  cut-off. The earlier 3.85-3.95 V window held only a shoulder: the "peak" sat on its
-  upper edge in 533 of 535 cycles.
+- **Window (curve shape):** the main dQ/dV peak sits at
+  3.97-4.09 V (5th-95th percentile, all cells) and moves to
+  higher voltage with ageing (Spearman of peak voltage vs cycle >=
+  0.91 in every cell). The window brackets it without
+  reaching the 4.20 V CC cut-off; the maximum is on a window edge in
+  0 of 624 cycles. The first window tried,
+  3.85-3.95 V, held only a shoulder: the maximum sat on
+  its edge in 562 of 603 cycles.
 - **Smoothing:** dQ/dV on a 2 mV voltage grid, Gaussian sigma
   10 mV.
 - **Sensitivity (`results/feature_window_sensitivity.csv`):** the window can be shifted
@@ -39,13 +44,14 @@ capacity. They were fixed before any model training.
 ## dTdt_max: max temperature rise rate in the first 1000 s of CC
 
 - **Window:** the first 1000 s, i.e. the first part of a CC phase that
-  typically lasts 2000-3000 s. T(t) is resampled to 5 s and smoothed with
+  lasts 2013-3038 s (25th-75th percentile). T(t) is resampled to 5 s and smoothed with
   Gaussian sigma 30 s; CC phases shorter than 300 s give NaN.
 
 ## r0: resistance at the rest-to-CC current step at charge start
 
 - (V at first CC sample - V at last rest sample) / (current step). Rest = |I| <
-  0.05 A, CC = I > 1.4 A. Samples are about 2.5-5 s apart, so r0 includes
+  0.05 A, CC = I > 1.4 A. The two samples are 5.2 s apart
+  (median; 5th-95th percentile 5.1-8.7 s), so r0 includes
   fast polarisation as well as the ohmic drop. Rest voltages outside
   2.0-4.4 V are logging glitches and give NaN.
 
@@ -69,7 +75,7 @@ previous discharge (`results/b0018_cluster_check.csv`):
 | dTdt < 0 | 101 | 90 s (81-112 s) | 33.8 °C | 0% | 0.051 Ω | -0.087 K/min |
 | dTdt ≥ 0 | 29 | 2249 s (1983-282374 s) | 24.0 °C | 97% | 0.071 Ω | 0.091 K/min |
 
-Most B0018 charges start about 90 s after a discharge, on a cell that is still warm
+Most B0018 charges start 90 s (median) after a discharge, on a cell that is still warm
 and cooling: dT/dt is negative and r0 is lower. Charges after an impedance test
 start after a long rest at ambient temperature and look like B0005/6/7, which always
 rest at least 640 s. So r0 and dTdt_max are not comparable across cells

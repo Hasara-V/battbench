@@ -8,16 +8,17 @@ Per valid charge cycle:
   ica_peak_V     CC phase after Gaussian smoothing (NaN if CC starts above the window)
   dTdt_max_Kmin  max temperature rise rate in the first DTDT_WINDOW_S of CC
   r0_ohm         (V_cc0 - V_rest) / (I_cc0 - I_rest) across the step from rest to
-                 CC current at charge start. Samples are ~2.5-5 s apart, so this
-                 includes fast polarisation, not only the pure ohmic drop.
+                 CC current at charge start. The two samples are seconds apart
+                 (see features_notes.md), so this includes fast polarisation, not
+                 only the pure ohmic drop.
 Extra model inputs (charge-start context; r0 and dTdt_max depend on them, see the
 B0018 check):
   charge_rest_s, charge_T_start_C, short_rest, impedance_before_charge
 
 Outputs: results/nasa_features.csv, results/nasa_feature_corr.csv,
          results/dt_cc_start_coverage.csv, results/feature_window_sensitivity.csv,
-         results/b0018_cluster_check.csv, results/nasa_features.png,
-         results/features_notes.md
+         results/b0018_cluster_check.csv, results/features_notes_stats.csv,
+         results/nasa_features.png, results/features_notes.md
 Usage:   python src/features.py
 """
 from pathlib import Path
@@ -42,6 +43,7 @@ DT_CC_END_V = 4.05                              # V; dt_cc end voltage
 DT_CC_START_GRID_V = np.round(np.arange(3.70, 4.0001, 0.01), 2)  # candidate starts
 DT_CC_MIN_COVERAGE = 0.90     # every cell needs dt_cc on >= this share of valid cycles
 ICA_WINDOW_V = (3.90, 4.15)   # V; dQ/dV peak search window
+ICA_WINDOW_REJECTED_V = (3.85, 3.95)  # V; first window tried, reported in the notes only
 SENSITIVITY_SHIFTS_V = (-0.05, 0.0, 0.05)  # whole-window shifts for the sensitivity check
 DTDT_WINDOW_S = 1000.0        # s; "first part" of CC charging for dT/dt
 SHORT_REST_S = 600.0          # s; rest below this = charge started on a warm cell
@@ -228,6 +230,52 @@ def b0018_cluster_check(feats):
              .reset_index())
 
 
+def _on_edge(peak_v, window):
+    return (peak_v <= window[0] + ICA_DV / 2) | (peak_v >= window[1] - ICA_DV / 2)
+
+
+def notes_stats(feats, curves_by_cycle):
+    """Descriptive curve statistics quoted in features_notes.md (no capacity labels)."""
+    valid = set(zip(feats["cell"], feats["cycle"]))
+    rows = []
+    for (cell, cy), (t, v, i, temp, cc) in curves_by_cycle.items():
+        if (cell, cy) not in valid or cc is None:
+            continue
+        rest = np.flatnonzero(np.abs(i[:cc.start]) < I_REST_MAX)
+        _, old_v = ica_peak(t[cc], v[cc], i[cc], ICA_WINDOW_REJECTED_V)
+        rows.append({
+            "cell": cell, "cycle": cy,
+            "cc_start_V": v[cc.start],
+            "cc_duration_s": t[cc.stop - 1] - t[cc.start],
+            "r0_step_gap_s": t[cc.start] - t[rest[-1]] if rest.size else np.nan,
+            "old_ica_peak_V": old_v,
+        })
+    d = pd.DataFrame(rows)
+    old = d["old_ica_peak_V"].dropna()
+    peak_v = feats["ica_peak_V"].dropna()
+    peak_trend = feats.groupby("cell")[["cycle", "ica_peak_V"]].apply(
+        lambda g: spearmanr(g["cycle"], g["ica_peak_V"], nan_policy="omit")[0])
+    med_start = d.groupby("cell")["cc_start_V"].median().drop("B0018")
+
+    stats = {
+        "cc_start_median_V_min_B0005-7": med_start.min(),
+        "cc_start_median_V_max_B0005-7": med_start.max(),
+        "ica_peak_V_p05": peak_v.quantile(0.05),
+        "ica_peak_V_p95": peak_v.quantile(0.95),
+        "ica_peak_on_edge_n": int(_on_edge(peak_v, ICA_WINDOW_V).sum()),
+        "ica_peak_n": len(peak_v),
+        "ica_peak_V_vs_cycle_spearman_min": peak_trend.min(),
+        "rejected_ica_on_edge_n": int(_on_edge(old, ICA_WINDOW_REJECTED_V).sum()),
+        "rejected_ica_n": len(old),
+        "cc_duration_s_p25": d["cc_duration_s"].quantile(0.25),
+        "cc_duration_s_p75": d["cc_duration_s"].quantile(0.75),
+        "r0_step_gap_s_p05": d["r0_step_gap_s"].quantile(0.05),
+        "r0_step_gap_s_median": d["r0_step_gap_s"].median(),
+        "r0_step_gap_s_p95": d["r0_step_gap_s"].quantile(0.95),
+    }
+    return pd.DataFrame({"stat": list(stats), "value": list(stats.values())})
+
+
 def plot_features(feats, dt_window, path):
     # Categorical slots 1-4 of the validated default palette, same as load_nasa.py.
     colors = dict(zip(CELLS, ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]))
@@ -268,8 +316,9 @@ def plot_features(feats, dt_window, path):
     plt.close(fig)
 
 
-def write_notes(path, dt_window, coverage, clusters, cycles):
+def write_notes(path, dt_window, coverage, clusters, cycles, stats):
     """features_notes.md, with every number filled in from this run."""
+    st = stats.set_index("stat")["value"]
     cov = coverage[coverage["start_V"] == dt_window[0]]
     cov_lines = "\n".join(f"| {r.cell} | {r.n_dt_cc} / {r.n_valid} | {r.coverage:.1%} |"
                           for r in cov.itertuples())
@@ -297,7 +346,8 @@ capacity. They were fixed before any model training.
   the CC voltage curve.
 - **Start voltage {dt_window[0]:.2f} V (coverage):** dt_cc is undefined when CC charging
   starts above the start voltage, and the CC start voltage rises as cells age (the
-  median is about 3.76-3.81 V for B0005/6/7). Candidates from
+  per-cell median is {st['cc_start_median_V_min_B0005-7']:.2f}-{st['cc_start_median_V_max_B0005-7']:.2f} V
+  for B0005/6/7). Candidates from
   {DT_CC_START_GRID_V[0]:.2f} V to {DT_CC_START_GRID_V[-1]:.2f} V in 0.01 V steps were scanned, and the
   lowest one giving dt_cc on at least {DT_CC_MIN_COVERAGE:.0%} of valid charge cycles in
   **every** cell was taken. {prev_txt} Full scan: `results/dt_cc_start_coverage.csv`.
@@ -308,10 +358,14 @@ capacity. They were fixed before any model training.
 
 ## ICA peak: dQ/dV maximum in {ICA_WINDOW_V[0]:.2f}-{ICA_WINDOW_V[1]:.2f} V
 
-- **Window (curve shape):** the main dQ/dV peak sits at about 3.96-4.09 V and moves to
-  higher voltage with ageing. The window brackets it without reaching the 4.20 V CC
-  cut-off. The earlier 3.85-3.95 V window held only a shoulder: the "peak" sat on its
-  upper edge in 533 of 535 cycles.
+- **Window (curve shape):** the main dQ/dV peak sits at
+  {st['ica_peak_V_p05']:.2f}-{st['ica_peak_V_p95']:.2f} V (5th-95th percentile, all cells) and moves to
+  higher voltage with ageing (Spearman of peak voltage vs cycle >=
+  {st['ica_peak_V_vs_cycle_spearman_min']:.2f} in every cell). The window brackets it without
+  reaching the 4.20 V CC cut-off; the maximum is on a window edge in
+  {st['ica_peak_on_edge_n']:.0f} of {st['ica_peak_n']:.0f} cycles. The first window tried,
+  {ICA_WINDOW_REJECTED_V[0]:.2f}-{ICA_WINDOW_REJECTED_V[1]:.2f} V, held only a shoulder: the maximum sat on
+  its edge in {st['rejected_ica_on_edge_n']:.0f} of {st['rejected_ica_n']:.0f} cycles.
 - **Smoothing:** dQ/dV on a {ICA_DV * 1000:.0f} mV voltage grid, Gaussian sigma
   {ICA_SIGMA_V * 1000:.0f} mV.
 - **Sensitivity (`results/feature_window_sensitivity.csv`):** the window can be shifted
@@ -321,13 +375,14 @@ capacity. They were fixed before any model training.
 ## dTdt_max: max temperature rise rate in the first {DTDT_WINDOW_S:.0f} s of CC
 
 - **Window:** the first {DTDT_WINDOW_S:.0f} s, i.e. the first part of a CC phase that
-  typically lasts 2000-3000 s. T(t) is resampled to {DTDT_DT:.0f} s and smoothed with
+  lasts {st['cc_duration_s_p25']:.0f}-{st['cc_duration_s_p75']:.0f} s (25th-75th percentile). T(t) is resampled to {DTDT_DT:.0f} s and smoothed with
   Gaussian sigma {DTDT_SIGMA_S:.0f} s; CC phases shorter than {DTDT_MIN_S:.0f} s give NaN.
 
 ## r0: resistance at the rest-to-CC current step at charge start
 
 - (V at first CC sample - V at last rest sample) / (current step). Rest = |I| <
-  {I_REST_MAX} A, CC = I > {I_CC_MIN} A. Samples are about 2.5-5 s apart, so r0 includes
+  {I_REST_MAX} A, CC = I > {I_CC_MIN} A. The two samples are {st['r0_step_gap_s_median']:.1f} s apart
+  (median; 5th-95th percentile {st['r0_step_gap_s_p05']:.1f}-{st['r0_step_gap_s_p95']:.1f} s), so r0 includes
   fast polarisation as well as the ohmic drop. Rest voltages outside
   {V_SANE[0]}-{V_SANE[1]} V are logging glitches and give NaN.
 
@@ -351,7 +406,7 @@ previous discharge (`results/b0018_cluster_check.csv`):
 | dTdt < 0 | {s.n:.0f} | {s.rest_median_s:.0f} s ({s.rest_min_s:.0f}-{s.rest_max_s:.0f} s) | {s.T_start_mean_C:.1f} °C | {s.impedance_before_frac:.0%} | {s.r0_mean_ohm:.3f} Ω | {s.dTdt_mean_Kmin:.3f} K/min |
 | dTdt ≥ 0 | {l.n:.0f} | {l.rest_median_s:.0f} s ({l.rest_min_s:.0f}-{l.rest_max_s:.0f} s) | {l.T_start_mean_C:.1f} °C | {l.impedance_before_frac:.0%} | {l.r0_mean_ohm:.3f} Ω | {l.dTdt_mean_Kmin:.3f} K/min |
 
-Most B0018 charges start about 90 s after a discharge, on a cell that is still warm
+Most B0018 charges start {s.rest_median_s:.0f} s (median) after a discharge, on a cell that is still warm
 and cooling: dT/dt is negative and r0 is lower. Charges after an impedance test
 start after a long rest at ambient temperature and look like B0005/6/7, which always
 rest at least {others_min:.0f} s. So r0 and dTdt_max are not comparable across cells
@@ -374,14 +429,16 @@ def main():
     corr = correlations(feats)
     sens = window_sensitivity(cycles, curves, dt_window)
     clusters = b0018_cluster_check(feats)
+    stats = notes_stats(feats, curves)
 
     feats.to_csv(RESULTS_DIR / "nasa_features.csv", index=False)
     corr.to_csv(RESULTS_DIR / "nasa_feature_corr.csv", index=False)
     coverage.to_csv(RESULTS_DIR / "dt_cc_start_coverage.csv", index=False)
     sens.to_csv(RESULTS_DIR / "feature_window_sensitivity.csv", index=False)
     clusters.to_csv(RESULTS_DIR / "b0018_cluster_check.csv", index=False)
+    stats.to_csv(RESULTS_DIR / "features_notes_stats.csv", index=False)
     plot_features(feats, dt_window, RESULTS_DIR / "nasa_features.png")
-    write_notes(RESULTS_DIR / "features_notes.md", dt_window, coverage, clusters, cycles)
+    write_notes(RESULTS_DIR / "features_notes.md", dt_window, coverage, clusters, cycles, stats)
 
     print(f"dt_cc start voltage (coverage rule, >= {DT_CC_MIN_COVERAGE:.0%} in every cell): "
           f"{start:.2f} V")

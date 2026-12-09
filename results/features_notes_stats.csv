@@ -1,0 +1,15 @@
+stat,value
+cc_start_median_V_min_B0005-7,3.7597
+cc_start_median_V_max_B0005-7,3.80785
+ica_peak_V_p05,3.9694999999999894
+ica_peak_V_p95,4.085699999999976
+ica_peak_on_edge_n,0.0
+ica_peak_n,624.0
+ica_peak_V_vs_cycle_spearman_min,0.9121443351080232
+rejected_ica_on_edge_n,562.0
+rejected_ica_n,603.0
+cc_duration_s_p25,2013.407
+cc_duration_s_p75,3038.306
+r0_step_gap_s_p05,5.078
+r0_step_gap_s_median,5.234
+r0_step_gap_s_p95,8.666
