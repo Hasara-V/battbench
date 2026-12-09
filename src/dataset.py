@@ -1,0 +1,108 @@
+"""Sliding-window datasets for next-cycle capacity prediction (run src/features.py first).
+
+Each sample: the input features of LOOKBACK consecutive cycles (ending at cycle c)
+-> capacity at cycle c + 1. Past capacity is never an input.
+
+Preprocessing, per cell, in cycle order:
+  - every cycle in nasa_cycles.csv is kept (cycles without a valid charge have no
+    features and are filled like any other gap);
+  - feature NaNs are forward-filled from the last valid value in the same cell
+    (no future values);
+  - windows start at the first cycle where every input is defined after the fill
+    (cycle 2 in all four cells: cycle 1 has no previous discharge, so no rest time,
+    and no earlier value to fill from);
+  - charge_rest_s is log1p-transformed (it spans ~80 s to ~1e6 s);
+  - inputs are standardised with mean/std from the training cells only.
+"""
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+RESULTS_DIR = ROOT / "results"
+
+CELLS = ["B0005", "B0006", "B0007", "B0018"]
+LOOKBACK = 30
+# Validation split (training cells only): each training cell's windows, in cycle order,
+# are cut into blocks of VAL_BLOCK; every VAL_EVERY-th block goes to validation (20%).
+# Blocks keep validation spread over the whole life, so training still sees late-life
+# (low-capacity) cycles.
+VAL_BLOCK = 10
+VAL_EVERY = 5
+
+INPUTS = ["dt_cc_s", "ica_peak_AhV", "ica_peak_V", "r0_ohm", "dTdt_max_Kmin",
+          "charge_rest_s", "charge_T_start_C", "short_rest"]
+# dt_cc_s and ica_peak_AhV are nearly collinear (r ~ 0.99 within cell), so each model
+# also runs with only one of the pair: alongside the other inputs ("*_pair"), and
+# as the sole input ("*_solo").
+FEATURE_SETS = {
+    "all": INPUTS,
+    "dt_cc_pair": [f for f in INPUTS if f != "ica_peak_AhV"],
+    "ica_pair": [f for f in INPUTS if f != "dt_cc_s"],
+    "dt_cc_solo": ["dt_cc_s"],
+    "ica_solo": ["ica_peak_AhV"],
+}
+
+
+def load_table():
+    """One row per (cell, cycle) with capacity and forward-filled, transformed inputs."""
+    cycles = pd.read_csv(RESULTS_DIR / "nasa_cycles.csv")[["cell", "cycle", "capacity_Ah"]]
+    feats = pd.read_csv(RESULTS_DIR / "nasa_features.csv").drop(columns="capacity_Ah")
+    t = (cycles.merge(feats, on=["cell", "cycle"], how="left")
+               .sort_values(["cell", "cycle"]).reset_index(drop=True))
+    t["short_rest"] = t["short_rest"].astype(float)
+    t[INPUTS] = t.groupby("cell")[INPUTS].ffill()
+    t["charge_rest_s"] = np.log1p(t["charge_rest_s"])
+    return t
+
+
+def _windows(g, features, lookback):
+    """Windows for one cell: X (n, lookback, f), y (n,), target cycles (n,)."""
+    x = g[features].to_numpy(float)
+    first = int(np.argmax(np.isfinite(g[INPUTS].to_numpy(float)).all(axis=1)))
+    cap, cyc = g["capacity_Ah"].to_numpy(float), g["cycle"].to_numpy()
+    ends = np.arange(first + lookback - 1, len(g) - 1)
+    X = np.stack([x[e - lookback + 1:e + 1] for e in ends])
+    return X, cap[ends + 1], cyc[ends + 1]
+
+
+def make_split(table, test_cell, features=INPUTS, lookback=LOOKBACK):
+    """Leave-one-cell-out split. Scaling stats come from the training cells only.
+
+    Returns a dict of arrays: X_train, y_train, X_val, y_val (validation = every
+    VAL_EVERY-th block of VAL_BLOCK windows of each training cell), X_test, y_test,
+    and the matching *_cell / *_cycle metadata.
+    """
+    train_rows = table[table["cell"] != test_cell]
+    mean = train_rows[features].mean()
+    std = train_rows[features].std().replace(0, 1.0)
+    scaled = table.copy()
+    scaled[features] = (table[features] - mean) / std
+
+    parts = {"train": [], "val": [], "test": []}
+    for cell, g in scaled.groupby("cell", sort=False):
+        X, y, cyc = _windows(g, features, lookback)
+        if cell == test_cell:
+            parts["test"].append((X, y, cyc, cell))
+            continue
+        val = (np.arange(len(y)) // VAL_BLOCK) % VAL_EVERY == VAL_EVERY - 1
+        parts["train"].append((X[~val], y[~val], cyc[~val], cell))
+        parts["val"].append((X[val], y[val], cyc[val], cell))
+
+    out = {"features": list(features), "scaler_mean": mean, "scaler_std": std}
+    for name, items in parts.items():
+        out[f"X_{name}"] = np.concatenate([p[0] for p in items]).astype(np.float32)
+        out[f"y_{name}"] = np.concatenate([p[1] for p in items]).astype(np.float32)
+        out[f"{name}_cycle"] = np.concatenate([p[2] for p in items])
+        out[f"{name}_cell"] = np.concatenate([[p[3]] * len(p[1]) for p in items])
+    return out
+
+
+if __name__ == "__main__":
+    table = load_table()
+    for cell in CELLS:
+        s = make_split(table, cell)
+        print(f"test {cell}: train {s['X_train'].shape}, val {s['X_val'].shape}, "
+              f"test {s['X_test'].shape}, test target cycles "
+              f"{s['test_cycle'].min()}-{s['test_cycle'].max()}")
