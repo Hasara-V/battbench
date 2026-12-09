@@ -4,7 +4,8 @@ One "cycle" = one discharge (where capacity is measured), paired with the most
 recent charge record that precedes it. Outputs:
 
   results/nasa_cycles.csv            one row per (cell, cycle): capacity, charge/discharge
-                                     durations and temperature summaries
+                                     durations and temperature summaries, rest time
+                                     before the charge
   results/nasa_charge_curves.csv.gz  long table of the paired charge curves
                                      (cell, cycle, t_s, V, I, T)
   results/nasa_eol.csv               first cycle with capacity < EOL_AH per cell
@@ -68,12 +69,23 @@ def load_cell(cell):
 
     rows, curves = [], []
     last_charge = None
+    last_dis_end, imp_since_dis = None, False
     for rec in raw:
         if rec["type"] == "charge":
             last_charge = rec           # back-to-back charges: keep the latest
+            # context of this charge: rest since the last discharge, and whether an
+            # impedance test ran in between
+            charge_ctx = {
+                "charge_rest_s": ((_datevec(rec["time"]) - last_dis_end).total_seconds()
+                                  if last_dis_end is not None else np.nan),
+                "impedance_before_charge": imp_since_dis,
+            }
+            continue
+        if rec["type"] == "impedance":
+            imp_since_dis = True        # impedance data are not used otherwise
             continue
         if rec["type"] != "discharge":
-            continue                    # impedance records are not used here
+            continue
 
         d = rec["data"]
         t = np.asarray(d["Time"], float)
@@ -95,6 +107,7 @@ def load_cell(cell):
             row["charge_valid"] = False
         else:
             row.update(_charge_features(last_charge))
+            row.update(charge_ctx)
             if row["charge_valid"]:
                 cd = last_charge["data"]
                 ct = np.asarray(cd["Time"], float)
@@ -107,6 +120,8 @@ def load_cell(cell):
                     "T_C": np.asarray(cd["Temperature_measured"], np.float32),
                 }))
         last_charge = None              # each charge pairs with at most one discharge
+        last_dis_end = row["discharge_start"] + timedelta(seconds=float(t[-1]))
+        imp_since_dis = False
         rows.append(row)
 
     cycles = pd.DataFrame(rows)
