@@ -11,6 +11,10 @@ Preprocessing, per cell, in cycle order:
   - windows start at the first cycle where every input is defined after the fill
     (cycle 2 in all four cells: cycle 1 has no previous discharge, so no rest time,
     and no earlier value to fill from);
+  - r0_lr / dTdt_lr: r0 and dTdt_max are only physically valid once the cell has
+    relaxed after the previous discharge, so these take r0_ohm / dTdt_max_Kmin from
+    long-rest cycles only (short_rest == False) and forward-fill from earlier
+    long-rest cycles of the same cell;
   - charge_rest_s is log1p-transformed (it spans ~80 s to ~1e6 s);
   - inputs are standardised with mean/std from the training cells only.
 """
@@ -33,10 +37,14 @@ VAL_EVERY = 5
 
 INPUTS = ["dt_cc_s", "ica_peak_AhV", "ica_peak_V", "r0_ohm", "dTdt_max_Kmin",
           "charge_rest_s", "charge_T_start_C", "short_rest"]
-# dt_cc_s and ica_peak_AhV are nearly collinear (r ~ 0.99 within cell), so each model
-# also runs with only one of the pair: alongside the other inputs ("*_pair"), and
-# as the sole input ("*_solo").
+PHYSICS_VALID = ["dt_cc_s", "ica_peak_AhV", "ica_peak_V", "r0_lr", "dTdt_lr"]
+ALL_COLUMNS = INPUTS + ["r0_lr", "dTdt_lr"]
+# "physics_valid" is the main set; "all" is kept as an ablation. dt_cc_s and
+# ica_peak_AhV are nearly collinear (r ~ 0.99 within cell), so each model also runs
+# with only one of the pair: alongside the other "all" inputs ("*_pair"), and as the
+# sole input ("*_solo").
 FEATURE_SETS = {
+    "physics_valid": PHYSICS_VALID,
     "all": INPUTS,
     "dt_cc_pair": [f for f in INPUTS if f != "ica_peak_AhV"],
     "ica_pair": [f for f in INPUTS if f != "dt_cc_s"],
@@ -52,7 +60,10 @@ def load_table():
     t = (cycles.merge(feats, on=["cell", "cycle"], how="left")
                .sort_values(["cell", "cycle"]).reset_index(drop=True))
     t["short_rest"] = t["short_rest"].astype(float)
-    t[INPUTS] = t.groupby("cell")[INPUTS].ffill()
+    long_rest = t["short_rest"] == 0.0          # NaN (no valid charge) is not long-rest
+    t["r0_lr"] = t["r0_ohm"].where(long_rest)
+    t["dTdt_lr"] = t["dTdt_max_Kmin"].where(long_rest)
+    t[ALL_COLUMNS] = t.groupby("cell")[ALL_COLUMNS].ffill()
     t["charge_rest_s"] = np.log1p(t["charge_rest_s"])
     return t
 
@@ -60,7 +71,8 @@ def load_table():
 def _windows(g, features, lookback):
     """Windows for one cell: X (n, lookback, f), y (n,), target cycles (n,)."""
     x = g[features].to_numpy(float)
-    first = int(np.argmax(np.isfinite(g[INPUTS].to_numpy(float)).all(axis=1)))
+    # Same start for every feature set, so all sets are scored on the same targets.
+    first = int(np.argmax(np.isfinite(g[ALL_COLUMNS].to_numpy(float)).all(axis=1)))
     cap, cyc = g["capacity_Ah"].to_numpy(float), g["cycle"].to_numpy()
     ends = np.arange(first + lookback - 1, len(g) - 1)
     X = np.stack([x[e - lookback + 1:e + 1] for e in ends])

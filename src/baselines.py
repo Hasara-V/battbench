@@ -9,8 +9,10 @@ windows (flattened). The test cell is never used for fitting, scaling or stoppin
 Outputs: results/baselines_runs.csv         one row per model/feature set/cell/seed
          results/baselines.csv              mean and std over seeds
          results/baselines_predictions.csv  test predictions per seed
-         results/baselines_pred_vs_true.png
-Usage:   python src/baselines.py
+         results/baselines_pred_vs_true.png      (main set, physics_valid)
+         results/baselines_pred_vs_true_all.png  (ablation, all inputs)
+Usage:   python src/baselines.py [--sets physics_valid ...]
+         Runs for sets not given are kept from the existing results files.
 """
 import random
 import time
@@ -180,24 +182,38 @@ def run_one(fs_name, cell, model, seed, split):
     return run, pred
 
 
-def main():
+def merge_previous(new, path):
+    """Replace this run's feature sets in an earlier results file, keep the rest."""
+    if not path.exists():
+        return new
+    old = pd.read_csv(path)
+    old = old[~old["feature_set"].isin(new["feature_set"].unique())]
+    out = pd.concat([old, new], ignore_index=True)
+    order = {fs: i for i, fs in enumerate(FEATURE_SETS)}
+    return out.sort_values("feature_set", key=lambda s: s.map(order), kind="stable")
+
+
+def main(sets=None):
+    sets = sets or list(FEATURE_SETS)
     table = load_table()
-    splits = {(fs, cell): make_split(table, cell, features)
-              for fs, features in FEATURE_SETS.items() for cell in CELLS}
+    splits = {(fs, cell): make_split(table, cell, FEATURE_SETS[fs])
+              for fs in sets for cell in CELLS}
     jobs = [(fs, cell, m, seed) for (fs, cell) in splits for m in MODELS for seed in SEEDS]
     t0 = time.time()
     out = Parallel(n_jobs=N_JOBS, verbose=5)(
         delayed(run_one)(fs, cell, m, seed, splits[fs, cell]) for fs, cell, m, seed in jobs)
     print(f"{len(jobs)} runs in {time.time() - t0:.0f} s")
 
-    runs = pd.DataFrame([o[0] for o in out])
-    preds = pd.concat([o[1] for o in out], ignore_index=True)
+    runs = merge_previous(pd.DataFrame([o[0] for o in out]), RESULTS_DIR / "baselines_runs.csv")
+    preds = merge_previous(pd.concat([o[1] for o in out], ignore_index=True),
+                           RESULTS_DIR / "baselines_predictions.csv")
     agg = summarise(runs)
     runs.to_csv(RESULTS_DIR / "baselines_runs.csv", index=False)
     agg.to_csv(RESULTS_DIR / "baselines.csv", index=False)
     preds.to_csv(RESULTS_DIR / "baselines_predictions.csv", index=False, float_format="%.5f")
-    plot_predictions(preds, table[["cell", "cycle", "capacity_Ah"]],
-                     RESULTS_DIR / "baselines_pred_vs_true.png")
+    true = table[["cell", "cycle", "capacity_Ah"]]
+    plot_predictions(preds, true, RESULTS_DIR / "baselines_pred_vs_true.png", "physics_valid")
+    plot_predictions(preds, true, RESULTS_DIR / "baselines_pred_vs_true_all.png", "all")
 
     print("\nRMSE (Ah), mean ± std over seeds:")
     agg["rmse"] = (agg["rmse_Ah_mean"].map("{:.4f}".format) + " ± "
@@ -207,4 +223,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sets", nargs="+", choices=list(FEATURE_SETS),
+                    help="feature sets to (re)run; others are kept from earlier results")
+    main(ap.parse_args().sets)
