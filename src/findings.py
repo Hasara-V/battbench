@@ -1,0 +1,253 @@
+"""Write results/findings.md: a plain summary of every experiment so far.
+
+Every number is read from results/*.csv at run time; nothing is typed in by hand.
+Win/loss statements are computed from the same numbers. Rerun after any result changes:
+    python src/findings.py
+"""
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+R = ROOT / "results"
+CELLS = ["B0005", "B0006", "B0007", "B0018"]
+
+# Physics-informed models compared with the baselines (v1 = first run, v2 = revision).
+PHYSICS_MODELS = ["v1 +L_mono+L_sei", "Causal LSTM+Attn", "+L_mono", "+L_mono+L_sei", "Hybrid"]
+LABEL = {"Causal LSTM": "v2 Causal LSTM", "Causal LSTM+Attn": "v2 Causal LSTM+Attn", "+L_mono": "v2 +L_mono",
+         "+L_mono+L_sei": "v2 +L_mono+L_sei", "Hybrid": "v2 Hybrid"}
+
+
+def f(x, d=3):
+    return f"{x:.{d}f}"
+
+
+def pm(row, col, d=3):
+    return f"{row[f'{col}_mean']:.{d}f} ± {row[f'{col}_std']:.{d}f}"
+
+
+def table(header, rows):
+    out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
+    return "\n".join(out)
+
+
+def main():
+    eol = pd.read_csv(R / "nasa_eol.csv").set_index("cell")
+    corr = pd.read_csv(R / "nasa_feature_corr.csv")
+    cov = pd.read_csv(R / "dt_cc_start_coverage.csv")
+    stats = pd.read_csv(R / "features_notes_stats.csv").set_index("stat")["value"]
+    clusters = pd.read_csv(R / "b0018_cluster_check.csv").set_index("cluster")
+    base = pd.read_csv(R / "baselines.csv")
+    v1 = pd.read_csv(R / "pidt.csv")
+    v2p = pd.read_csv(R / "pidt_v2_physics_params.csv").set_index("test_cell")
+    v1p = pd.read_csv(R / "pidt_physics_params.csv").set_index("test_cell")
+    sel = pd.read_csv(R / "pidt_v2_lambda_selection.csv")
+    cmp_ = pd.read_csv(R / "pidt_v2_vs_baseline.csv")
+
+    cmp_ = cmp_.set_index(["model", "test_cell"])
+    get = lambda m, c: cmp_.loc[(m, c)]
+    bl = lambda fs, m, c: base[(base.feature_set == fs) & (base.model == m) & (base.test_cell == c)].iloc[0]
+    best_name = {c: get("Best baseline", c)["baseline_model"] for c in CELLS}
+    rf = {c: bl("physics_valid", "RF", c) for c in CELLS}
+    meas = {c: int(v2p.loc[c, "measured_spikes"]) for c in CELLS}
+
+    # ---------------------------------------------------------------- 1. data
+    eol_rows = [[c, int(eol.loc[c, "n_cycles"]),
+                 "never (censored)" if eol.loc[c, "censored"] else int(eol.loc[c, "eol_cycle"]),
+                 f(eol.loc[c, "capacity_min_Ah"])] for c in CELLS]
+
+    # ---------------------------------------------------------------- 2. features
+    start = cov.groupby("start_V")["coverage"].min()
+    start_v = start[start >= 0.9].index.min()
+    c_at = cov[cov.start_V == start_v].set_index("cell")["coverage"]
+    cw = corr.pivot(index="feature", columns="cell", values="pearson_r")
+    feat_rows = [[ft] + [f(cw.loc[ft, c], 2) for c in CELLS]
+                 for ft in ["dt_cc_s", "ica_peak_AhV", "ica_peak_V", "dTdt_max_Kmin", "r0_ohm"]]
+    s, l = clusters.loc["dTdt<0"], clusters.loc["dTdt>=0"]
+
+    # ---------------------------------------------------------------- 3. baselines
+    base_rows = []
+    for fs in ["physics_valid", "all"]:
+        for m in ["RF", "CNN", "LSTM", "GRU"]:
+            base_rows.append([fs, m] + [pm(bl(fs, m, c), "rmse_Ah") for c in CELLS])
+    cnn_all_18, cnn_pv_18 = bl("all", "CNN", "B0018"), bl("physics_valid", "CNN", "B0018")
+
+    # ---------------------------------------------------------------- 4/5. physics models
+    pidt_rows = []
+    for m in (["v1 BiLSTM", "v1 BiLSTM+Attn", "v1 +L_mono", "v1 +L_mono+L_sei", "v1 Hybrid",
+               "Causal LSTM", "Causal LSTM+Attn", "+L_mono", "+L_mono+L_sei", "Hybrid"]):
+        pidt_rows.append([LABEL.get(m, m)] + [pm(get(m, c), "rmse_Ah") for c in CELLS])
+    pidt_rows.append([f"Best baseline (model)"] +
+                     [f"{pm(get('Best baseline', c), 'rmse_Ah')} ({best_name[c]})" for c in CELLS])
+    pidt_rows.append(["RF, physics_valid (fixed)"] + [pm(rf[c], "rmse_Ah") for c in CELLS])
+
+    lam_rows = [[c, f"{v1p.loc[c, 'lam_mono']:g}", f"{v1p.loc[c, 'lam_sei']:g}",
+                 f"{v2p.loc[c, 'lam_mono']:g}", f"{v2p.loc[c, 'lam_sei']:g}"] for c in CELLS]
+    sei = sel[sel.selected_on == "lam_sei"].set_index(["test_cell", "lam"])["inner_rmse_Ah"]
+    sei_rows = []
+    for c in CELLS:
+        lam_s = v2p.loc[c, "lam_sei"]
+        sei_rows.append([c, f"{lam_s:g}", f(sei.loc[(c, 0.0)], 4), f(sei.loc[(c, lam_s)], 4),
+                         pm(get("+L_mono", c), "rmse_Ah", 4), pm(get("+L_mono+L_sei", c), "rmse_Ah", 4)])
+    sei_hurt = [c for c in CELLS
+                if get("+L_mono+L_sei", c)["rmse_Ah_mean"] > get("+L_mono", c)["rmse_Ah_mean"]]
+    sei_inner_help = [c for c in CELLS if v2p.loc[c, "lam_sei"] > 0
+                      and sei.loc[(c, v2p.loc[c, "lam_sei"])] < sei.loc[(c, 0.0)]]
+
+    # ---------------------------------------------------------------- 6. wins and losses
+    win_rows, wins = [], {}
+    for m in PHYSICS_MODELS:
+        cells = []
+        for c in CELLS:
+            r = get(m, c)["rmse_Ah_mean"]
+            b, rr = get("Best baseline", c)["rmse_Ah_mean"], rf[c]["rmse_Ah_mean"]
+            cells.append(f"{f(r)} ({'win' if r < b else 'loss'} / {'win' if r < rr else 'loss'})")
+            wins.setdefault(m, []).append(c) if r < b else None
+        win_rows.append([LABEL.get(m, m)] + cells)
+    won = {m: wins.get(m, []) for m in PHYSICS_MODELS}
+
+    # ---------------------------------------------------------------- 7. spikes
+    spike_rows = [[LABEL.get(m, m)] + [pm(get(m, c), "spikes", 1) for c in CELLS]
+                  for m in ["v1 BiLSTM+Attn", "v1 +L_mono+L_sei", "Causal LSTM", "Causal LSTM+Attn",
+                            "+L_mono", "+L_mono+L_sei", "Hybrid", "Best baseline"]]
+    spike_rows.append(["**Measured capacity**"] + [f"**{meas[c]}**" for c in CELLS])
+
+    b06 = {m: get(m, "B0006")["rmse_Ah_mean"] for m in PHYSICS_MODELS}
+    b06_best = get("Best baseline", "B0006")["rmse_Ah_mean"]
+    b06_winners = [LABEL.get(m, m) for m in PHYSICS_MODELS if b06[m] < b06_best]
+    b06_losers = [LABEL.get(m, m) for m in PHYSICS_MODELS if b06[m] >= b06_best]
+    hyb07 = get("Hybrid", "B0007")["rmse_Ah_mean"]
+    no_win = [c for c in CELLS if not any(c in won[m] for m in PHYSICS_MODELS)]
+    gap06 = {m: b06_best - b06[m] for m in PHYSICS_MODELS if b06[m] < b06_best}
+    m06 = max(gap06, key=gap06.get)
+    others_min = eol.drop("B0006")["capacity_min_Ah"].min()
+    spk = lambda m, c: get(m, c)["spikes_mean"]
+    fewer = [c for c in CELLS if spk("+L_mono", c) < spk("Causal LSTM+Attn", c)]
+    same_lam0 = [c for c in CELLS if v2p.loc[c, "lam_mono"] == 0]
+    hyb_better = [c for c in CELLS if get("Hybrid", c)["rmse_Ah_mean"] < get("v1 Hybrid", c)["rmse_Ah_mean"]]
+    rf_all_better = [c for c in CELLS if bl("all", "RF", c)["rmse_Ah_mean"] < rf[c]["rmse_Ah_mean"]]
+    v1_test = v1["rmse_Ah_mean"]
+
+    text = f"""# Findings so far
+
+Generated by `src/findings.py` from `results/*.csv`; every number is read from those
+files. RMSE values are in Ah, mean ± std over 5 seeds, leave-one-cell-out (each
+cell is the test cell once and is never used for training, scaling, early stopping
+or tuning). "Best baseline" is the lowest-RMSE baseline per test cell, picked with
+hindsight, which favours the baseline; the fixed RF (physics_valid inputs) is the
+comparison that involves no choice made on the test cell.
+
+## Bottom line
+
+- No physics-informed variant beats the best baseline on {", ".join(no_win)}.
+- **B0006 is the exception:** {", ".join(b06_winners)} beat the best baseline there
+  ({best_name['B0006']}, {f(b06_best, 4)} Ah), which is also the fixed RF. The largest margin is
+  {LABEL.get(m06, m06)}: {pm(get(m06, 'B0006'), 'rmse_Ah', 4)} Ah, {f(gap06[m06], 4)} Ah lower.
+  {", ".join(b06_losers)} do not beat it. B0006 fades furthest of the four cells
+  (minimum {f(eol.loc['B0006', 'capacity_min_Ah'])} Ah; the other cells reach
+  {f(others_min)} Ah at most), so when it is the test cell, its late life lies below
+  every training cell's capacity range.
+- The full v2 model with both physics terms (+L_mono+L_sei) is worse than v2 +L_mono
+  on {len(sei_hurt)} of 4 test cells. Nested selection picked a non-zero lam_sei that
+  lowered the held-out-cell error in {len(sei_inner_help)} of 4 folds, but that gain
+  did not carry over to the test cell.
+- With the causal model, L_mono now acts on consecutive forecasts: v2 +L_mono has
+  fewer spikes than v2 Causal LSTM+Attn on {", ".join(fewer) or "no cell"}, at nearly the
+  same RMSE. The reduction is small and within the seed-to-seed spread (table in
+  section 7). On {", ".join(same_lam0) or "no cell"}, nested selection chose lam_mono = 0,
+  so +L_mono is identical to Causal LSTM+Attn there.
+- The hybrid still fails on B0007 ({f(hyb07, 4)} Ah). The v2 hybrid is better than the
+  v1 hybrid on {", ".join(hyb_better)}, but v2 also changed the network (causal) and the
+  lambdas, so the effect of fitting the trend from cycle 10 cannot be isolated.
+
+## 1. Data
+
+{table(["cell", "cycles", "EOL cycle (< 1.40 Ah)", "min capacity (Ah)"], eol_rows)}
+
+## 2. Features
+
+- **dt_cc** start voltage chosen by coverage: {f(start_v, 2)} V (end 4.05 V), the lowest start
+  giving dt_cc on ≥ 90% of valid cycles in every cell (coverage:
+  {", ".join(f"{c} {c_at[c]:.1%}" for c in CELLS)}).
+- **ICA peak** window 3.90–4.15 V: peak on the window edge in
+  {int(stats['ica_peak_on_edge_n'])} of {int(stats['ica_peak_n'])} cycles; the rejected
+  3.85–3.95 V window had it on the edge in {int(stats['rejected_ica_on_edge_n'])} of
+  {int(stats['rejected_ica_n'])}.
+- Pearson correlation with capacity, per cell:
+
+{table(["feature"] + CELLS, feat_rows)}
+
+- **B0018 rest-time effect:** {int(s.n)} B0018 charges start {f(s.rest_median_s, 0)} s
+  (median) after a discharge at {f(s.T_start_mean_C, 1)} °C, giving r0
+  {f(s.r0_mean_ohm)} Ω and dTdt_max {f(s.dTdt_mean_Kmin)} K/min; the {int(l.n)} long-rest
+  charges ({f(l.rest_median_s, 0)} s, {f(l.T_start_mean_C, 1)} °C) give
+  {f(l.r0_mean_ohm)} Ω and {f(l.dTdt_mean_Kmin)} K/min. B0005/6/7 never have short rests,
+  hence the long-rest-only features r0_lr and dTdt_lr.
+
+## 3. Baselines
+
+RMSE (Ah). physics_valid = dt_cc, ICA peak height and voltage, r0_lr, dTdt_lr;
+all = the original 8 inputs including rest time, start temperature and short_rest.
+
+{table(["inputs", "model"] + CELLS, base_rows)}
+
+- With "all" inputs the CNN fails on B0018 ({pm(cnn_all_18, 'rmse_Ah')}), because no
+  training cell has short rests; physics_valid brings it to {pm(cnn_pv_18, 'rmse_Ah')}.
+- The fixed RF is better with "all" inputs than with physics_valid on
+  {", ".join(rf_all_better)}: for RF, the rest-time columns help rather than hurt.
+  physics_valid is the main set because it removes the CNN/LSTM/GRU failure on B0018.
+
+## 4–5. Physics-informed models
+
+v1 = bidirectional LSTM, lambdas chosen on the overlapping validation split.
+v2 = causal LSTM (attention masked to earlier steps), lambdas chosen by nested
+leave-one-cell-out, hybrid trend fitted from cycle 10. RMSE (Ah):
+
+{table(["model"] + CELLS, pidt_rows)}
+
+Selected lambdas (v1 from grid 0.1–100, v2 from grid 0, 1, 10, 100):
+
+{table(["test cell", "v1 lam_mono", "v1 lam_sei", "v2 lam_mono", "v2 lam_sei"], lam_rows)}
+
+Why L_sei hurts in v2: the inner held-out-cell error favoured the chosen lam_sei, the
+outer test cell did not.
+
+{table(["test cell", "v2 lam_sei", "inner RMSE, lam_sei = 0", "inner RMSE, chosen", "test RMSE +L_mono", "test RMSE +L_mono+L_sei"], sei_rows)}
+
+## 6. Where the physics model wins and loses
+
+Each cell: RMSE (vs best baseline / vs fixed RF).
+
+{table(["model"] + CELLS, win_rows)}
+
+Wins against the best baseline, per model:
+{chr(10).join(f"- {LABEL.get(m, m)}: {', '.join(won[m]) if won[m] else 'none'}" for m in PHYSICS_MODELS)}
+
+## 7. Regeneration spikes
+
+Predicted next-cycle increases larger than eps_relax (95th percentile of measured
+cycle-to-cycle changes in the training cells), over the test cycles. The measured
+capacity has real recovery jumps, so a count near the measured one is not an error,
+and a count of zero means the model smooths through them.
+
+{table(["model"] + CELLS, spike_rows)}
+
+## 8. Limitations
+
+- Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
+  cannot be tested, and leave-one-cell-out has only 3 training cells per fold.
+- B0007 never reaches EOL ({f(eol.loc['B0007', 'capacity_min_Ah'])} Ah minimum), so it
+  adds nothing to an end-of-life evaluation.
+- The best-baseline row is chosen with hindsight on the test cell; the fixed RF is the
+  fair single comparison.
+- v1 lambdas were chosen on an overlapping validation split (validation errors
+  {f(pd.read_csv(R / 'pidt_lambda_selection.csv')['val_rmse_Ah'].min(), 3)}–{f(pd.read_csv(R / 'pidt_lambda_selection.csv')['val_rmse_Ah'].max(), 3)} Ah against mean test RMSE of
+  {f(v1_test.min(), 3)}–{f(v1_test.max(), 3)} Ah), which v2 replaced with nested leave-one-cell-out.
+"""
+    (R / "findings.md").write_text(text, encoding="utf-8")
+    print(text)
+
+
+if __name__ == "__main__":
+    main()
