@@ -165,7 +165,74 @@ and a count of zero means the model smooths through them.
 | Best baseline | 0.0 ± 0.0 | 0.6 ± 0.5 | 0.0 ± 0.0 | 2.6 ± 1.3 |
 | **Measured capacity** | **4** | **8** | **3** | **8** |
 
-## 8. Limitations
+## 8. Remaining useful life (src/rul.py)
+
+Design fixed before any RUL result was seen: from origins [50, 70], each source's
+capacity estimates for cycles 32..origin are fitted with C = C0 − A·sqrt(n)
+and C = a·exp(b·n) + c and extrapolated to 1.4 Ah (searched up to cycle
+1000). "Measured (oracle input)" fits the measured capacity over the same
+cycles, so it shows how far the extrapolation itself is off with perfect inputs. Error =
+predicted − true EOL (negative = EOL forecast too early). Model values are mean ± std over
+5 seeds; "(k/5)" = only k seeds forecast an EOL; "no EOL" = no seed did. v2 +L_mono and v2
+Causal LSTM+Attn are the same model on B0005 (lam_mono = 0 there).
+
+
+**B0005** (true EOL cycle 125): predicted − true EOL, cycles
+
+| source | origin 50, sqrt | origin 50, exp | origin 70, sqrt | origin 70, exp |
+|---|---|---|---|---|
+| Measured (oracle input) | +105.0 ± 0.0 | no EOL | +22.0 ± 0.0 | -36.0 ± 0.0 |
+| RF (physics_valid) | no EOL | -47.8 ± 1.6 | +49.4 ± 4.2 | -34.2 ± 1.3 |
+| v2 +L_mono | -39.0 ± 14.1 | no EOL | -6.8 ± 6.5 | no EOL |
+| v2 Causal LSTM+Attn | -39.0 ± 14.1 | no EOL | -6.8 ± 6.5 | no EOL |
+
+
+**B0006** (true EOL cycle 109): predicted − true EOL, cycles
+
+| source | origin 50, sqrt | origin 50, exp | origin 70, sqrt | origin 70, exp |
+|---|---|---|---|---|
+| Measured (oracle input) | +34.0 ± 0.0 | no EOL | -13.0 ± 0.0 | -30.0 ± 0.0 |
+| RF (physics_valid) | -33.6 ± 0.5 | no EOL | -21.4 ± 0.5 | -16.4 ± 2.9 |
+| v2 +L_mono | -16.0 ± 8.7 | no EOL | -15.4 ± 6.7 | -26.8 ± 3.0 |
+| v2 Causal LSTM+Attn | -16.0 ± 9.7 | no EOL | -16.6 ± 6.2 | -28.0 ± 3.0 |
+
+
+**B0018** (true EOL cycle 97): predicted − true EOL, cycles
+
+| source | origin 50, sqrt | origin 50, exp | origin 70, sqrt | origin 70, exp |
+|---|---|---|---|---|
+| Measured (oracle input) | no EOL | no EOL | +29.0 ± 0.0 | -23.0 ± 0.0 |
+| RF (physics_valid) | +16.6 ± 4.1 | -34.4 ± 1.3 | +46.6 ± 3.6 | +89.0 ± 35.0 (3/5) |
+| v2 +L_mono | +154.2 ± 68.3 | no EOL | +111.8 ± 21.2 | -16.8 ± 1.1 |
+| v2 Causal LSTM+Attn | +246.4 ± 122.3 | no EOL | +114.4 ± 18.8 | -17.4 ± 0.9 |
+
+
+**B0007** (never reaches EOL; censored at its last cycle): seeds with a false EOL forecast at or before the last cycle
+
+| source | origin 50, sqrt | origin 50, exp | origin 70, sqrt | origin 70, exp |
+|---|---|---|---|---|
+| Measured (oracle input) | 0/1 (mean 264) | 0/1 (no EOL) | 1/1 (mean 164) | 1/1 (mean 96) |
+| RF (physics_valid) | 0/5 (mean 388) | 3/5 (mean 129) | 0/5 (mean 407) | 3/5 (mean 154) |
+| v2 +L_mono | 0/5 (mean 390) | 0/5 (no EOL) | 0/5 (mean 271) | 5/5 (mean 104) |
+| v2 Causal LSTM+Attn | 0/5 (mean 390) | 0/5 (no EOL) | 0/5 (mean 271) | 5/5 (mean 104) |
+
+Summary over the 3 uncensored cells × 4 origin/fit combinations
+(per-seed errors pooled; MAE only over seeds that forecast an EOL):
+
+| source | combinations with an EOL forecast | MAE (cycles) | share forecast too early | false EOL on B0007 (seeds) |
+|---|---|---|---|---|
+| Measured (oracle input) | 8/12 | 36.5 | 50% | 2/4 |
+| RF (physics_valid) | 10/12 | 36.9 | 62% | 6/20 |
+| v2 +L_mono | 8/12 | 48.4 | 75% | 5/20 |
+| v2 Causal LSTM+Attn | 8/12 | 60.6 | 72% | 5/20 |
+
+- The extrapolation step is a large error source on its own: the oracle, fitted to
+  the measured capacity, is also off by tens of cycles or forecasts no EOL in several
+  combinations. Windows of 19–39 cycles
+  contain recovery jumps, and the exponential fit often levels off above 1.4 Ah.
+
+
+## 9. Limitations
 
 - Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
   cannot be tested, and leave-one-cell-out has only 3 training cells per fold.
