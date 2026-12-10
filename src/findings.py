@@ -100,6 +100,104 @@ Summary over the {len(uncensored)} uncensored cells × {len(cols)} origin/fit co
 """
 
 
+def ekf_section():
+    """Section 9 from results/ekf_*.csv (src/ekf_observer.py)."""
+    import ekf_observer as eo
+    prm = pd.read_csv(R / "ekf_params.csv").set_index("test_cell")
+    sm = pd.read_csv(R / "ekf_summary.csv").set_index("cell")
+    wl = pd.read_csv(R / "ekf_wltp.csv")
+    tm = pd.read_csv(R / "ekf_timing.csv")
+    bw = pd.read_csv(R / "ekf_bandwidth.csv").set_index("cell")
+
+    p_rows = [[c, f(prm.loc[c, "R0"], 4), f(prm.loc[c, "R1"], 4), f(prm.loc[c, "tau1"], 1),
+               f(prm.loc[c, "R2"], 4), f(prm.loc[c, "tau2"], 0),
+               f(1000 * prm.loc[c, "fit_rmse_V_median"], 0),
+               f(prm.loc[c, "ocv_at_soc1_V"]), f(prm.loc[c, "rest_v_before_discharge_V"])]
+              for c in CELLS]
+    at_lo = lambda k, i: int((prm[k] <= eo.THETA_LO[i] * 1.001 + 1e-6).sum())
+    n_r2, n_t1, n_t2 = at_lo("R2", 3), at_lo("tau1", 2), at_lo("tau2", 4)
+    ocv_gap = (prm["ocv_at_soc1_V"] - prm["rest_v_before_discharge_V"])
+
+    soc_rows = [[c, f"{sm.loc[c, 'soc_rmse_mean']:.3f} ± {sm.loc[c, 'soc_rmse_std']:.3f}",
+                 f(sm.loc[c, "soc_max_abs_err_median"]), f(sm.loc[c, "v_rmse_mV_median"], 0)]
+                for c in CELLS]
+    r_rows = [[c, int(sm.loc[c, "n_cycles_imp_within_24h"]),
+               f(sm.loc[c, "pearson_r0_Re_ohm"], 2), f(sm.loc[c, "pearson_r0_Re_ohm_within_24h"], 2),
+               f(sm.loc[c, "pearson_r0_Re_plus_Rct_ohm_within_24h"], 2),
+               f(sm.loc[c, "spearman_r0_Re_plus_Rct_ohm_within_24h"], 2),
+               f(sm.loc[c, "spearman_r0_cycle"], 2), f(sm.loc[c, "spearman_Re_cycle"], 2)]
+              for c in CELLS]
+    m = lambda col, d=3: f"{wl[col].mean():.{d}f} ± {wl[col].std():.{d}f}"
+    nasa_t = tm[tm.run.str.startswith("NASA")].iloc[0]
+    bw_rows = [[c, f(bw.loc[c, "samples_per_charge_median"], 0),
+                f"{bw.loc[c, 'raw_bytes_float32_median'] / 1000:.1f} kB",
+                f"{int(bw.loc[c, 'feature_bytes'])} B",
+                f"×{bw.loc[c, 'reduction_float32_median']:.0f} "
+                f"(×{bw.loc[c, 'reduction_float32_min']:.0f}–×{bw.loc[c, 'reduction_float32_max']:.0f})"]
+               for c in CELLS]
+    return f"""## 9. Edge observer: 2-RC model + adaptive EKF (src/ekf_observer.py)
+
+**Identification (training cells of each fold only).** NASA has no pulse or low-rate
+OCV tests, so the OCV–SOC curve comes from current-weighted averaging of each cycle's
+1.5 A charge and 2 A discharge curves, and (R0, R1, tau1, R2, tau2) from least-squares
+fits of the full model to every {eo.IDENT_EVERY}th training discharge. A first method (load-off
+jump and end-of-discharge relaxation) was rejected because it gave an OCV above the
+rest voltage at full charge (details in the script docstring).
+
+{table(["fold (test cell)", "R0 (Ω)", "R1 (Ω)", "tau1 (s)", "R2 (Ω)", "tau2 (s)", "fit RMSE (mV)", "OCV at SOC 1 (V)", "rest V before discharge (V)"], p_rows)}
+
+- The data do not support two RC branches: R2 sits at its lower bound (0 Ω) in {n_r2} of 4
+  folds, tau1 at its lower bound ({eo.THETA_LO[2]:.0f} s) in {n_t1} of 4 and tau2 at its lower
+  bound ({eo.THETA_LO[4]:.0f} s) in {n_t2} of 4. With constant-current discharges sampled every
+  ~9–19 s, the fit reduces to R0 plus one fast branch below the sampling resolution.
+- The OCV at SOC = 1 is {ocv_gap.min() * 1000:.0f}–{ocv_gap.max() * 1000:.0f} mV above the measured rest
+  voltage, so the OCV curve is still too high near full charge (the extension above the
+  charge's CC range overshoots). SOC starts from this curve, which biases early-cycle SOC.
+- Median full-curve fit error is {f(1000 * prm['fit_rmse_V_median'].min(), 0)}–{f(1000 * prm['fit_rmse_V_median'].max(), 0)} mV.
+
+**SOC vs Coulomb counting** (cycle's own measured capacity; the AEKF uses the previous
+cycle's capacity). The reference integrates the same current, so it is not independent
+ground truth.
+
+{table(["cell", "SOC RMSE per cycle (mean ± std)", "max abs SOC error (median over cycles)", "voltage innovation RMSE (mV, median)"], soc_rows)}
+
+**AEKF R0 vs impedance.** R0 at the end of each discharge vs Re and Re + Rct of the
+nearest impedance record. Early cycles have no impedance record nearby (gaps up to
+{f(sm['imp_gap_h_max'].max(), 0)} h), so correlations are also given for records within {eo.MAX_IMP_GAP_H:.0f} h.
+
+{table(["cell", "cycles within 24 h", "Pearson R0–Re (all)", "Pearson R0–Re (≤24 h)", "Pearson R0–(Re+Rct) (≤24 h)", "Spearman R0–(Re+Rct) (≤24 h)", "Spearman R0–cycle", "Spearman Re–cycle"], r_rows)}
+
+- R0 and the impedance values both rise with ageing (Spearman with cycle
+  {f(sm['spearman_r0_cycle'].min(), 2)}–{f(sm['spearman_r0_cycle'].max(), 2)} for R0, {f(sm['spearman_Re_cycle'].min(), 2)}–{f(sm['spearman_Re_cycle'].max(), 2)} for Re), so much of the
+  correlation is the shared trend, not cycle-to-cycle agreement.
+- The AEKF R0 is in the range of Re + Rct rather than Re (see `results/ekf_r0_vs_impedance.png`):
+  with this sampling it includes fast polarisation, not only the ohmic resistance.
+
+**WLTP-derived load — SIMULATED, not measured.** WLTP speed → vehicle model → battery
+power, scaled to one 18650 cell so the peak discharge current is {eo.PEAK_C_RATE:.0f}C
+(equivalent to a pack of {wl['n_cells_pack'].iloc[0]:.0f} cells). The truth comes from the same 2-RC
+model with R0 × {eo.SIM['r0_scale']}, {eo.SIM['sigma_v'] * 1000:.0f} mV / {eo.SIM['sigma_i'] * 1000:.0f} mA noise; the AEKF starts at SOC
+{eo.SIM['soc0_guess']} (true {eo.SIM['soc0']}) with the un-aged R0. Mean ± std over {len(wl)} noise seeds:
+SOC RMSE after 600 s {m('soc_rmse_after_600s', 4)}; time until |SOC error| stays below
+{eo.CONVERGED_SOC_ERR:.0%}: {m('t_converged_2pct_s', 0)} s; final R0 error {m('r0_final_err_pct', 2)} %. Because truth
+and filter share the model structure, this only shows that the filter converges on a
+dynamic load; it says nothing about accuracy on a real cell.
+
+**Compute time.** {nasa_t['us_per_step']:.0f} µs per filter step in Python/NumPy on this PC
+({nasa_t['machine']}, Python {nasa_t['python']}), over {int(nasa_t['steps'])} steps. Nothing was run on a
+microcontroller: timing and memory on embedded hardware are untested.
+
+**Bandwidth per charge.** Raw telemetry = {len(eo.RAW_CHANNELS)} channels per sample as float32;
+feature vector = {len(eo.FEATURE_VECTOR)} float32 values ({", ".join(eo.FEATURE_VECTOR)}).
+
+{table(["cell", "samples per charge (median)", "raw per charge (median)", "feature vector", "reduction, median (min–max)"], bw_rows)}
+
+- No compression of the raw stream, timestamps or protocol overhead are modelled; a
+  compressed raw stream would shrink the ratio. Computing the features on the device is
+  untested.
+"""
+
+
 def main():
     eol = pd.read_csv(R / "nasa_eol.csv").set_index("cell")
     corr = pd.read_csv(R / "nasa_feature_corr.csv")
@@ -198,6 +296,7 @@ def main():
     v1_test = v1["rmse_Ah_mean"]
 
     rul_md = rul_section()
+    ekf_md = ekf_section()
 
     text = f"""# Findings so far
 
@@ -305,7 +404,9 @@ and a count of zero means the model smooths through them.
 
 {rul_md}
 
-## 9. Limitations
+{ekf_md}
+
+## 10. Limitations
 
 - Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
   cannot be tested, and leave-one-cell-out has only 3 training cells per fold.

@@ -1,0 +1,5 @@
+cell,n_charges,samples_per_charge_median,raw_bytes_float32_median,raw_bytes_float64_median,feature_bytes,reduction_float32_median,reduction_float32_min,reduction_float32_max
+B0005,167,3741.0,89784.0,179568.0,32,2805.75,436.5,2925.0
+B0006,167,3741.0,89784.0,179568.0,32,2805.75,436.5,2925.0
+B0007,167,3741.0,89784.0,179568.0,32,2805.75,436.5,2925.0
+B0018,132,1966.5,47196.0,94392.0,32,1474.875,285.75,2832.75
