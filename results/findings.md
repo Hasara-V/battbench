@@ -406,7 +406,93 @@ is the 95th percentile of measured 100-cycle changes in the training cells:
 | **Measured capacity** | **5** | **8** | **2** | **0** | **0** | **0** | **3** | **3** |
 
 
-## 11. Limitations
+## 11. Prediction intervals (src/conformal.py, PLAN_v3.md)
+
+Split-conformal 90% intervals around the saved outer predictions of the fixed RF and
+v2 +L_mono, both datasets. Calibration uses only inner leave-one-cell-out residuals:
+for test cell T, every other cell is held out in turn from a model trained on the
+remaining cells (same splits, hyperparameters and selected lam_mono as the nested
+selection). The test cell is never used. q = k-th smallest |residual|,
+k = ⌈(n + 1)(1 − α)⌉, per seed. Cells differ and residuals are autocorrelated, so the
+90% guarantee does not apply; coverage is an empirical result. The inner models see
+one cell fewer than the outer model. Refits vs the cached inner RMSE of the existing
++L_mono fits: max difference 8.9e-09 Ah over 340 fits.
+
+**NASA** (nominal 2.0 Ah). Empirical coverage, mean ± std over 5 seeds:
+
+| model | B0005 | B0006 | B0007 | B0018 |
+|---|---|---|---|---|
+| RF | 1.00 ± 0.00 | 0.67 ± 0.01 | 1.00 ± 0.00 | 0.93 ± 0.00 |
+| +L_mono | 0.97 ± 0.04 | 0.93 ± 0.04 | 1.00 ± 0.01 | 0.92 ± 0.02 |
+
+Interval width 2q, Ah (% of nominal), mean over seeds:
+
+| model | B0005 | B0006 | B0007 | B0018 |
+|---|---|---|---|---|
+| RF | 0.2320 (11.60%) | 0.1553 (7.77%) | 0.2096 (10.48%) | 0.2087 (10.43%) |
+| +L_mono | 0.2785 (13.93%) | 0.2698 (13.49%) | 0.2437 (12.19%) | 0.2099 (10.50%) |
+
+Calibration-set size n (inner residuals pooled over the other cells):
+
+| model | B0005 | B0006 | B0007 | B0018 |
+|---|---|---|---|---|
+| RF | 375 | 375 | 375 | 411 |
+| +L_mono | 375 | 375 | 375 | 411 |
+
+- Mean coverage ≥ 0.90: RF: 3 of 4 cells (range 0.67–1.00); +L_mono: 4 of 4 cells (range 0.92–1.00).
+- Coverage on targets below the fold's lowest training target: RF, B0006: 0.56 ± 0.00 on 27 of 137 targets; +L_mono, B0006: 0.79 ± 0.19 on 27 of 137 targets.
+
+**Oxford** (nominal 0.74 Ah). Empirical coverage, mean ± std over 5 seeds:
+
+| model | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 |
+|---|---|---|---|---|---|---|---|---|
+| RF | 1.00 ± 0.00 | 0.83 ± 0.02 | 1.00 ± 0.00 | 0.88 ± 0.02 | 1.00 ± 0.00 | 0.96 ± 0.00 | 0.44 ± 0.03 | 1.00 ± 0.00 |
+| +L_mono | 1.00 ± 0.00 | 0.89 ± 0.02 | 1.00 ± 0.00 | 0.89 ± 0.13 | 1.00 ± 0.00 | 0.96 ± 0.00 | 0.67 ± 0.25 | 0.88 ± 0.12 |
+
+Interval width 2q, Ah (% of nominal), mean over seeds:
+
+| model | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 |
+|---|---|---|---|---|---|---|---|---|
+| RF | 0.0135 (1.82%) | 0.0122 (1.64%) | 0.0141 (1.91%) | 0.0124 (1.68%) | 0.0137 (1.85%) | 0.0135 (1.82%) | 0.0094 (1.27%) | 0.0149 (2.02%) |
+| +L_mono | 0.0174 (2.35%) | 0.0111 (1.50%) | 0.0164 (2.22%) | 0.0180 (2.43%) | 0.0162 (2.19%) | 0.0158 (2.14%) | 0.0155 (2.10%) | 0.0150 (2.03%) |
+
+Calibration-set size n (inner residuals pooled over the other cells):
+
+| model | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 |
+|---|---|---|---|---|---|---|---|---|
+| RF | 296 | 301 | 298 | 324 | 324 | 324 | 297 | 300 |
+| +L_mono | 296 | 301 | 298 | 324 | 324 | 324 | 297 | 300 |
+
+- Mean coverage ≥ 0.90: RF: 5 of 8 cells (range 0.44–1.00); +L_mono: 4 of 8 cells (range 0.67–1.00).
+- Coverage on targets below the fold's lowest training target: RF, Cell2: 0.57 ± 0.09 on 6 of 51 targets; +L_mono, Cell2: 0.50 ± 0.12 on 6 of 51 targets.
+
+**NASA EOL ranges.** The lower (y_hat − q) and upper (y_hat + q) bands are extrapolated with
+`src/rul.py`'s fits. Each cell: seeds (of 5) whose range contains the true EOL;
+[mean lower EOL, mean upper EOL]. A constant shift moves only the fit's offset, so the
+range reflects the estimate uncertainty q, not the extrapolation error (section 8).
+
+| model | test cell | origin 50, sqrt | origin 50, exp | origin 70, sqrt | origin 70, exp |
+|---|---|---|---|---|---|
+| RF | B0005 (EOL 125) | 0/5; [688, > horizon (2 open)], 2/5 forecast | 0/5; [73, 80] | 5/5; [119, 240] | 0/5; [82, 98] |
+| RF | B0006 (EOL 109) | 0/5; [66, 85] | no EOL forecast | 0/5; [75, 101] | 4/5; [77, 113] |
+| RF | B0018 (EOL 97) | 5/5; [65, 175] | 0/5; [54, 67] | 5/5; [75, 236] | 5/5; [76, > horizon (5 open)] |
+| +L_mono | B0005 (EOL 125) | 1/5; [64, 111] | no EOL forecast | 5/5; [78, 167] | 1/5; [115, > horizon (1 open)], 1/5 forecast |
+| +L_mono | B0006 (EOL 109) | 4/5; [72, 116] | no EOL forecast | 5/5; [73, 117] | 0/5; [71, 94] |
+| +L_mono | B0018 (EOL 97) | 2/5; [103, 467] | no EOL forecast | 3/5; [96, 366] | 0/5; [72, 85] |
+
+True EOL inside the range, all uncensored cells and combinations: RF 24/60 seeds, +L_mono 21/60 seeds.
+
+B0007 (censored): seeds whose whole range ends within the observed cycles (definite false EOL):
+
+| model | test cell | origin 50, sqrt | origin 50, exp | origin 70, sqrt | origin 70, exp |
+|---|---|---|---|---|---|
+| RF | B0007 | 0/5 | 3/5 | 0/5 | 3/5 |
+| +L_mono | B0007 | 0/5 | 0/5 | 0/5 | 5/5 |
+
+Oxford has no EOL ranges: its only points below 70% of nominal are single-point drops.
+
+
+## 12. Limitations
 
 - Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
   cannot be tested, and leave-one-cell-out has only 3 training cells per fold.
