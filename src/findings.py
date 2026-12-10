@@ -328,6 +328,97 @@ is the 95th percentile of measured 100-cycle changes in the training cells:
 """
 
 
+def conformal_section():
+    """Section 11 from results/conformal_*.csv (src/conformal.py, PLAN_v3.md); empty
+    until that script has run."""
+    if not (R / "conformal_coverage.csv").exists():
+        return ""
+    import conformal as cf
+    cov = pd.read_csv(R / "conformal_coverage.csv")
+    eol = pd.read_csv(R / "conformal_eol.csv")
+    chk = pd.read_csv(R / "conformal_inner_check.csv")
+    level = 1 - cf.ALPHA
+    blocks = []
+    for ds, info in cf.DATASETS.items():
+        cells = info["cells"]
+        c = cov[cov.dataset == ds].set_index(["model", "test_cell"])
+        cov_rows = [[m] + [f"{c.loc[(m, t), 'coverage_mean']:.2f} ± {c.loc[(m, t), 'coverage_std']:.2f}"
+                           for t in cells] for m in cf.MODELS]
+        wid_rows = [[m] + [f"{c.loc[(m, t), 'width_Ah_mean']:.4f} ({c.loc[(m, t), 'width_pct_nominal_mean']:.2f}%)"
+                           for t in cells] for m in cf.MODELS]
+        n_rows = [[m] + [int(c.loc[(m, t), "n_cal"]) for t in cells] for m in cf.MODELS]
+        reach = [f"{m}: {int((c.loc[m]['coverage_mean'] >= level).sum())} of {len(cells)} cells "
+                 f"(range {c.loc[m]['coverage_mean'].min():.2f}–{c.loc[m]['coverage_mean'].max():.2f})"
+                 for m in cf.MODELS]
+        ext = [f"{m}, {t}: {c.loc[(m, t), 'coverage_extrap_mean']:.2f} ± "
+               f"{0 if pd.isna(c.loc[(m, t), 'coverage_extrap_std']) else c.loc[(m, t), 'coverage_extrap_std']:.2f} "
+               f"on {int(c.loc[(m, t), 'n_extrap'])} of {int(c.loc[(m, t), 'n_test'])} targets"
+               for m in cf.MODELS for t in cells if c.loc[(m, t), "n_extrap"] > 0]
+        blocks.append(f"""**{ds}** (nominal {info['nominal_Ah']} Ah). Empirical coverage, mean ± std over 5 seeds:
+
+{table(["model"] + cells, cov_rows)}
+
+Interval width 2q, Ah (% of nominal), mean over seeds:
+
+{table(["model"] + cells, wid_rows)}
+
+Calibration-set size n (inner residuals pooled over the other cells):
+
+{table(["model"] + cells, n_rows)}
+
+- Mean coverage ≥ {level:.2f}: {"; ".join(reach)}.
+- Coverage on targets below the fold's lowest training target: {"; ".join(ext) if ext else "no such targets"}.
+""")
+
+    combos = [(o, ft) for o in sorted(eol.origin.unique()) for ft in ["sqrt", "exp"]]
+    head = ["model", "test cell"] + [f"origin {o}, {ft}" for o, ft in combos]
+
+    def cell(r):
+        if r.n_eol_forecast == 0:
+            return "no EOL forecast"
+        hi = ("> horizon" if r.n_open == r.n_eol_forecast else f"{r.eol_hi_mean:.0f}") + \
+             (f" ({int(r.n_open)} open)" if r.n_open else "")
+        part = f", {int(r.n_eol_forecast)}/{int(r.n_seeds)} forecast" if r.n_eol_forecast < r.n_seeds else ""
+        return f"{int(r.n_inside)}/{int(r.n_seeds)}; [{r.eol_lo_mean:.0f}, {hi}]{part}"
+    e = eol.set_index(["model", "test_cell", "origin", "fit"])
+    unc = [t for t in cf.DATASETS["NASA"]["cells"] if eol[eol.test_cell == t]["true_eol"].notna().all()]
+    cens = [t for t in cf.DATASETS["NASA"]["cells"] if t not in unc]
+    eol_rows = [[m, f"{t} (EOL {e.loc[(m, t, combos[0][0], 'sqrt'), 'true_eol']:.0f})"]
+                + [cell(e.loc[(m, t, o, ft)]) for o, ft in combos] for m in cf.MODELS for t in unc]
+    cens_rows = [[m, t] + [f"{int(e.loc[(m, t, o, ft), 'n_false_eol'])}/{int(e.loc[(m, t, o, ft), 'n_seeds'])}"
+                           for o, ft in combos] for m in cf.MODELS for t in cens]
+    inside = eol[eol.test_cell.isin(unc)].groupby("model")[["n_inside", "n_seeds"]].sum()
+
+    return f"""## 11. Prediction intervals (src/conformal.py, PLAN_v3.md)
+
+Split-conformal {level:.0%} intervals around the saved outer predictions of the fixed RF and
+v2 +L_mono, both datasets. Calibration uses only inner leave-one-cell-out residuals:
+for test cell T, every other cell is held out in turn from a model trained on the
+remaining cells (same splits, hyperparameters and selected lam_mono as the nested
+selection). The test cell is never used. q = k-th smallest |residual|,
+k = ⌈(n + 1)(1 − α)⌉, per seed. Cells differ and residuals are autocorrelated, so the
+{level:.0%} guarantee does not apply; coverage is an empirical result. The inner models see
+one cell fewer than the outer model. Refits vs the cached inner RMSE of the existing
++L_mono fits: max difference {chk['abs_diff_Ah'].max():.1e} Ah over {len(chk)} fits.
+
+{chr(10).join(blocks)}
+**NASA EOL ranges.** The lower (y_hat − q) and upper (y_hat + q) bands are extrapolated with
+`src/rul.py`'s fits. Each cell: seeds (of 5) whose range contains the true EOL;
+[mean lower EOL, mean upper EOL]. A constant shift moves only the fit's offset, so the
+range reflects the estimate uncertainty q, not the extrapolation error (section 8).
+
+{table(head, eol_rows)}
+
+True EOL inside the range, all uncensored cells and combinations: {", ".join(f"{m} {int(inside.loc[m, 'n_inside'])}/{int(inside.loc[m, 'n_seeds'])} seeds" for m in cf.MODELS)}.
+
+{", ".join(cens)} (censored): seeds whose whole range ends within the observed cycles (definite false EOL):
+
+{table(["model", "test cell"] + [f"origin {o}, {ft}" for o, ft in combos], cens_rows)}
+
+Oxford has no EOL ranges: its only points below 70% of nominal are single-point drops.
+"""
+
+
 def main():
     eol = pd.read_csv(R / "nasa_eol.csv").set_index("cell")
     corr = pd.read_csv(R / "nasa_feature_corr.csv")
@@ -428,6 +519,7 @@ def main():
     rul_md = rul_section()
     ekf_md = ekf_section()
     oxford_md = oxford_section()
+    conformal_md = conformal_section()
 
     text = f"""# Findings so far
 
@@ -539,7 +631,9 @@ and a count of zero means the model smooths through them.
 
 {oxford_md}
 
-## 11. Limitations
+{conformal_md}
+
+## 12. Limitations
 
 - Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
   cannot be tested, and leave-one-cell-out has only 3 training cells per fold.
