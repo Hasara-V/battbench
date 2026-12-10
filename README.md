@@ -68,6 +68,39 @@ that gain comes from the network rather than the physics term.
 
 Even with the measured capacity as input, the extrapolation step is off by tens of cycles.
 
+### Prediction intervals (split-conformal, nominal 90%)
+
+These intervals follow [`PLAN_v3.md`](PLAN_v3.md), which was fixed before the run. Each
+interval is ŷ ± q, where q is calibrated only on inner leave-one-cell-out residuals; the
+test cell is never used. Cells differ and residuals are autocorrelated, so 90% is a
+target, not a guarantee. Empirical coverage per test cell, mean ± std over 5 seeds:
+
+| NASA | B0005 | B0006 | B0007 | B0018 | interval width (% of 2.0 Ah) |
+|---|---|---|---|---|---|
+| RF | 1.00 ± 0.00 | 0.67 ± 0.01 | 1.00 ± 0.00 | 0.93 ± 0.00 | 7.8–11.6% |
+| v2 +L_mono | 0.97 ± 0.04 | 0.93 ± 0.04 | 1.00 ± 0.01 | 0.92 ± 0.02 | 10.5–13.9% |
+
+| Oxford | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 | interval width (% of 0.74 Ah) |
+|---|---|---|---|---|---|---|---|---|---|
+| RF | 1.00 ± 0.00 | 0.83 ± 0.02 | 1.00 ± 0.00 | 0.88 ± 0.02 | 1.00 ± 0.00 | 0.96 ± 0.00 | 0.44 ± 0.03 | 1.00 ± 0.00 | 1.3–2.0% |
+| +L_mono | 1.00 ± 0.00 | 0.89 ± 0.02 | 1.00 ± 0.00 | 0.89 ± 0.13 | 1.00 ± 0.00 | 0.96 ± 0.00 | 0.67 ± 0.25 | 0.88 ± 0.12 | 1.5–2.4% |
+
+- **Coverage drops where the test cell leaves the training range.** On B0006's 27 such
+  targets, coverage is 0.56 (RF) and 0.79 ± 0.19 (+L_mono). On Oxford Cell2's 6, it is
+  0.57 ± 0.09 (RF) and 0.50 ± 0.12 (+L_mono).
+- **NASA EOL ranges.** The bands ŷ ± q are extrapolated with the RUL fits. Over the three
+  uncensored cells × 4 origin/fit combinations, the true EOL falls inside the range in
+  24/60 seed-cases for RF and 21/60 for +L_mono.
+- **The ranges understate the error.** A constant shift moves only the fit's offset, so
+  the range reflects the estimate uncertainty, not the extrapolation error.
+- **B0007 false EOLs.** For B0007 (censored), the exponential fit still gives ranges
+  that end within the observed life: RF 3/5 seeds at both origins, +L_mono 5/5 at
+  origin 70.
+
+The full per-cell tables are in section 11 of
+[`results/findings.md`](results/findings.md). A one-seed dry run before the full run is
+recorded in [`results/conformal_notes.md`](results/conformal_notes.md).
+
 ## Data (not included in this repository)
 
 Download the raw data yourself and place it as below. `data/` is gitignored.
@@ -124,6 +157,7 @@ without retraining, and an interrupted run resumes where it stopped.
 | 5 | `python src/rul.py` | remaining useful life by extrapolating each model's capacity estimates |
 | 6 | `python src/ekf_observer.py` | 2-RC model + adaptive EKF: SOC, R0 vs impedance, simulated WLTP demo, timing |
 | 7 | `python src/load_oxford.py`<br>`python src/oxford_features.py`<br>`python src/oxford_models.py` | Oxford loader, features, and RF/GRU/causal LSTM+Attn/+L_mono (nested LOCO) |
+| 8 | `python src/conformal.py` | split-conformal intervals for RF and +L_mono (inner leave-one-cell-out calibration), NASA EOL ranges; plan in `PLAN_v3.md` |
 | — | `python src/findings.py` | regenerate `results/findings.md` from all results CSVs |
 
 Stage 7 trains about 1,240 small networks, including the nested lambda search; set
@@ -148,6 +182,9 @@ depend on `N_JOBS`.
   predicted rise.
 - **v1 tuning.** v1 lambdas were chosen on an overlapping validation split; v2
   replaced this with nested leave-one-cell-out. v1 is kept only for comparison.
+- **Prediction intervals.** Coverage is empirical, because exchangeability does not
+  hold. The width is constant along life (one q per test cell and seed), and the inner
+  calibration models see one cell fewer than the outer model.
 - **EKF.** The WLTP demo is simulated: truth and filter share the model structure, so
   it shows convergence, not accuracy on a real cell. Nothing was run on embedded
   hardware.
