@@ -198,6 +198,136 @@ feature vector = {len(eo.FEATURE_VECTOR)} float32 values ({", ".join(eo.FEATURE_
 """
 
 
+def oxford_section():
+    """Section 10 from results/oxford_*.csv (src/load_oxford.py, oxford_features.py,
+    oxford_models.py). The verdict on the NASA claim is computed from those numbers."""
+    import load_oxford as lo
+    import oxford_models as om
+    cells = lo.CELLS
+    summ = pd.read_csv(R / "oxford_summary.csv").set_index("cell")
+    win = pd.read_csv(R / "oxford_windows.csv").iloc[0]
+    corr = pd.read_csv(R / "oxford_feature_corr.csv")
+    agg = pd.read_csv(R / "oxford_models.csv").set_index(["model", "test_cell"])
+    folds = pd.read_csv(R / "oxford_folds.csv").set_index("test_cell")
+    models = om.MODELS
+    rm = lambda m, c: agg.loc[(m, c), "rmse_Ah_mean"]
+
+    data_rows = [[c, int(summ.loc[c, "n_points"]), f"{summ.loc[c, 'first_cycle']}–{summ.loc[c, 'last_cycle']}",
+                  summ.loc[c, "missing_cycles"], f"{f(summ.loc[c, 'capacity_min_Ah'], 4)}–{f(summ.loc[c, 'capacity_max_Ah'], 4)}",
+                  f"{summ.loc[c, 'capacity_min_pct_nominal']:.1f}%", int(folds.loc[c, "n_test_windows"])]
+                 for c in cells]
+    cw = corr.pivot(index="feature", columns="cell", values="pearson_r")
+    feat_rows = [[ft] + [f(cw.loc[ft, c], 2) for c in cells] for ft in om.FEATURES]
+
+    def cell_rows(col, d):
+        rows = []
+        for m in models:
+            vals = [f"{agg.loc[(m, c), col + '_mean']:.{d}f} ± {agg.loc[(m, c), col + '_std']:.{d}f}" for c in cells]
+            rows.append([m] + vals + [f"{agg.loc[m][col + '_mean'].mean():.{d}f}"])
+        return rows
+    rmse_rows, pct_rows = cell_rows("rmse_Ah", 4), cell_rows("rmse_pct_nominal", 2)
+    spike_rows = [r[:-1] for r in cell_rows("spikes", 1)]
+    spike_rows.append(["**Measured capacity**"] + [f"**{int(folds.loc[c, 'measured_spikes'])}**" for c in cells])
+    fold_rows = [[c, f"{folds.loc[c, 'lam_mono']:g}", f(folds.loc[c, "eps_relax_Ah"], 5),
+                  f(folds.loc[c, "train_min_Ah"], 4), f(folds.loc[c, "test_min_Ah"], 4),
+                  int(folds.loc[c, "n_targets_below_train_min"]), folds.loc[c, "untargeted_cycles"]]
+                 for c in cells]
+
+    # Verdict on "RF strongest; physics helps only when extrapolating".
+    best = {c: min(models, key=lambda m: rm(m, c)) for c in cells}
+    n_best = {m: sum(b == m for b in best.values()) for m in models}
+    top = max(n_best.values())
+    rf_strongest = n_best["RF"] == top and sum(v == top for v in n_best.values()) == 1
+    mean_rank = sorted(models, key=lambda m: agg.loc[m]["rmse_Ah_mean"].mean())
+    extrap = [c for c in cells if folds.loc[c, "n_targets_below_train_min"] > 0]
+    interp = [c for c in cells if c not in extrap]
+    beats = lambda a, b, cs: [c for c in cs if rm(a, c) < rm(b, c)]
+    lam0 = [c for c in cells if folds.loc[c, "lam_mono"] == 0]
+    mono_vs_rf_i, mono_vs_nn_i = beats("+L_mono", "RF", interp), beats("+L_mono", "Causal LSTM+Attn", interp)
+    lst = lambda xs: ", ".join(xs) if xs else "none"
+    margin = {c: sorted(rm(m, c) for m in models)[1] - rm(best[c], c) for c in cells}
+    rf_gap = {c: rm("RF", c) - rm(best[c], c) for c in cells}
+
+    n_below = lambda c: (f"{c} ({int(folds.loc[c, 'n_targets_below_train_min'])} of "
+                         f"{int(folds.loc[c, 'n_test_windows'])} targets)")
+    if extrap:
+        mono_vs_rf_e = beats("+L_mono", "RF", extrap)
+        mono_vs_nn_e = beats("+L_mono", "Causal LSTM+Attn", extrap)
+        extrap_txt = (f"Folds with test targets below the lowest training target: "
+                      f"{', '.join(n_below(c) for c in extrap)}. There, +L_mono beats RF on "
+                      f"{lst(mono_vs_rf_e)} and its lam_mono = 0 version on {lst(mono_vs_nn_e)}. ")
+    else:
+        extrap_txt = ("**The extrapolation half cannot be tested on Oxford:** in no fold does a "
+                      "test target fall below the lowest training target (table below). ")
+    physics_txt = (extrap_txt +
+                   f"On the {len(interp)} interpolating folds, +L_mono beats RF on {lst(mono_vs_rf_i)} "
+                   f"and beats its own lam_mono = 0 version (Causal LSTM+Attn) on {lst(mono_vs_nn_i)}; "
+                   f"nested selection chose lam_mono = 0 on {len(lam0)} of {len(cells)} folds "
+                   f"({lst(lam0)}), where the two are the same model.")
+    consistent = not mono_vs_rf_i
+    verdict = (f"- **RF strongest: {'holds' if rf_strongest else 'does not hold'}.** Lowest mean "
+               f"RMSE per test cell: " + ", ".join(f"{c} {best[c]}" for c in cells) +
+               f" ({', '.join(f'{m} {n_best[m]}' for m in models)} cells). Ranking by the mean "
+               f"over cells: {' < '.join(mean_rank)}.\n"
+               f"- The best model leads the runner-up by "
+               f"{f(min(margin.values()), 4)}–{f(max(margin.values()), 4)} Ah, and RF is within "
+               f"{f(max(rf_gap.values()), 4)} Ah of the best model on every cell (seed std in the "
+               f"tables below).\n"
+               f"- **Physics helps only when extrapolating:** {physics_txt} Without extrapolation, "
+               f"+L_mono {'gains nothing over RF, as on NASA' if consistent else 'beats RF on some folds, unlike NASA'}.")
+
+    return f"""## 10. Second benchmark: Oxford Battery Degradation Dataset 1
+
+Kokam 0.74 Ah pouch cells, 40 °C, Artemis drive-cycle ageing, characterised every 100
+cycles. Everything is retrained here; no NASA model is applied. Design fixed before any
+Oxford model result was seen (docstring of `src/oxford_models.py`): inputs dt_cc, ICA
+peak height and voltage, dTdt_max from the 1C charge (no r0: the charge starts
+0.001–0.051 s after the 1C discharge, with no rest); windows of {om.LOOKBACK} points
+(= {om.LOOKBACK * lo.POINT_STEP} cycles), target = capacity at the next point; a window is used only if
+its inputs and target are recorded and {lo.POINT_STEP} cycles apart. Leave-one-cell-out over
+8 cells, 5 seeds, NASA hyperparameters; lam_mono from {om.LAMBDA_GRID} by nested
+leave-one-cell-out. RMSE as % of the {lo.NOMINAL_AH} Ah nominal capacity is RMSE / {lo.NOMINAL_AH}.
+
+{table(["cell", "points", "cycles", "missing points", "capacity (Ah)", "min % of nominal", "test windows"], data_rows)}
+
+- Single-point drops in the measured capacity: Cell2 at cycle 7400 and Cell5 at cycle 5000
+  (both see `results/oxford_points.csv`; the C1dc, C1ch and OCVdc charge all drop, so they
+  are kept as measured).
+- **Windows** (`results/oxford_features_notes.md`): main dQ/dV peak at
+  {f(win['main_peak_V_p05'])}–{f(win['main_peak_V_p95'])} V (5th–95th pct); ICA window
+  {f(win['ica_lo_V'], 2)}–{f(win['ica_hi_V'], 2)} V, peak on the edge in {int(win['ica_on_edge_n'])} of
+  {int(win['ica_peak_n'])} points; dt_cc {f(win['dt_cc_start_V'], 2)}→{f(win['dt_cc_end_V'], 2)} V.
+- Pearson correlation with capacity, per cell:
+
+{table(["feature"] + cells, feat_rows)}
+
+**Does "RF strongest; physics helps only when extrapolating" hold here?**
+
+{verdict}
+
+RMSE (Ah), mean ± std over 5 seeds; last column = mean over cells:
+
+{table(["model"] + cells + ["mean"], rmse_rows)}
+
+RMSE as % of nominal capacity:
+
+{table(["model"] + cells + ["mean"], pct_rows)}
+
+Per fold: selected lam_mono, eps_relax, and whether the test cell leaves the training range
+("train min" = lowest training or validation target of the fold). Points after a missing
+point cannot be targets until {om.LOOKBACK} consecutive points are recorded again; this drops
+Cell5's 0.456 Ah point at cycle 5000 (after missing 4700 and 4900).
+
+{table(["test cell", "lam_mono", "eps_relax (Ah)", "train min (Ah)", "test min (Ah)", "targets below train min", "recorded points never a target"], fold_rows)}
+
+Spikes (predicted increases > eps_relax between test targets 100 cycles apart). eps_relax
+is the 95th percentile of measured 100-cycle changes in the training cells:
+{f(folds['eps_relax_Ah'].min(), 5)} to {f(folds['eps_relax_Ah'].max(), 5)} Ah, so nearly any predicted rise counts.
+
+{table(["model"] + cells, spike_rows)}
+"""
+
+
 def main():
     eol = pd.read_csv(R / "nasa_eol.csv").set_index("cell")
     corr = pd.read_csv(R / "nasa_feature_corr.csv")
@@ -297,6 +427,7 @@ def main():
 
     rul_md = rul_section()
     ekf_md = ekf_section()
+    oxford_md = oxford_section()
 
     text = f"""# Findings so far
 
@@ -406,7 +537,9 @@ and a count of zero means the model smooths through them.
 
 {ekf_md}
 
-## 10. Limitations
+{oxford_md}
+
+## 11. Limitations
 
 - Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
   cannot be tested, and leave-one-cell-out has only 3 training cells per fold.
