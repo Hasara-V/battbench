@@ -314,7 +314,99 @@ feature vector = 8 float32 values (dt_cc_s, ica_peak_AhV, ica_peak_V, r0_lr, dTd
   untested.
 
 
-## 10. Limitations
+## 10. Second benchmark: Oxford Battery Degradation Dataset 1
+
+Kokam 0.74 Ah pouch cells, 40 °C, Artemis drive-cycle ageing, characterised every 100
+cycles. Everything is retrained here; no NASA model is applied. Design fixed before any
+Oxford model result was seen (docstring of `src/oxford_models.py`): inputs dt_cc, ICA
+peak height and voltage, dTdt_max from the 1C charge (no r0: the charge starts
+0.001–0.051 s after the 1C discharge, with no rest); windows of 5 points
+(= 500 cycles), target = capacity at the next point; a window is used only if
+its inputs and target are recorded and 100 cycles apart. Leave-one-cell-out over
+8 cells, 5 seeds, NASA hyperparameters; lam_mono from [0.0, 1.0, 10.0, 100.0] by nested
+leave-one-cell-out. RMSE as % of the 0.74 Ah nominal capacity is RMSE / 0.74.
+
+| cell | points | cycles | missing points | capacity (Ah) | min % of nominal | test windows |
+|---|---|---|---|---|---|---|
+| Cell1 | 78 | 0–8200 | 1500 1700 3400 4700 4900 | 0.5600–0.7391 | 75.7% | 56 |
+| Cell2 | 73 | 0–7700 | 1500 1700 3400 4700 4900 | 0.5014–0.7348 | 67.8% | 51 |
+| Cell3 | 76 | 0–8100 | 1500 1700 3300 3400 4700 4900 | 0.5659–0.7351 | 76.5% | 54 |
+| Cell4 | 47 | 0–5100 | 1500 1700 3400 4700 4900 | 0.5812–0.7341 | 78.5% | 28 |
+| Cell5 | 46 | 0–5000 | 1500 1700 3400 4700 4900 | 0.4561–0.7353 | 61.6% | 28 |
+| Cell6 | 46 | 0–5000 | 1500 1700 3400 4700 4900 | 0.5790–0.7328 | 78.2% | 28 |
+| Cell7 | 77 | 0–8100 | 1500 1700 3400 4700 4900 | 0.5828–0.7287 | 78.8% | 55 |
+| Cell8 | 76 | 0–8100 | 200 1500 1700 3400 4700 4900 | 0.5582–0.7275 | 75.4% | 52 |
+
+- Single-point drops in the measured capacity: Cell2 at cycle 7400 and Cell5 at cycle 5000
+  (both see `results/oxford_points.csv`; the C1dc, C1ch and OCVdc charge all drop, so they
+  are kept as measured).
+- **Windows** (`results/oxford_features_notes.md`): main dQ/dV peak at
+  3.816–3.860 V (5th–95th pct); ICA window
+  3.75–3.95 V, peak on the edge in 0 of
+  519 points; dt_cc 3.70→3.90 V.
+- Pearson correlation with capacity, per cell:
+
+| feature | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 |
+|---|---|---|---|---|---|---|---|---|
+| dt_cc_s | 0.99 | 0.98 | 0.99 | 0.99 | 1.00 | 1.00 | 1.00 | 1.00 |
+| ica_peak_AhV | 0.98 | 0.96 | 0.98 | 0.99 | 0.91 | 0.98 | 0.98 | 0.98 |
+| ica_peak_V | -0.95 | -0.96 | -0.97 | -0.97 | -0.98 | -0.98 | -0.97 | -0.96 |
+| dTdt_max_Kmin | 0.75 | 0.62 | 0.78 | 0.73 | 0.62 | 0.78 | 0.86 | 0.83 |
+
+**Does "RF strongest; physics helps only when extrapolating" hold here?**
+
+- **RF strongest: holds.** Lowest mean RMSE per test cell: Cell1 +L_mono, Cell2 GRU, Cell3 RF, Cell4 RF, Cell5 +L_mono, Cell6 RF, Cell7 RF, Cell8 RF (RF 5, GRU 1, Causal LSTM+Attn 0, +L_mono 2 cells). Ranking by the mean over cells: RF < Causal LSTM+Attn < +L_mono < GRU.
+- The best model leads the runner-up by 0.0000–0.0021 Ah, and RF is within 0.0016 Ah of the best model on every cell (seed std in the tables below).
+- **Physics helps only when extrapolating:** Folds with test targets below the lowest training target: Cell2 (6 of 51 targets). There, +L_mono beats RF on Cell2 and its lam_mono = 0 version on none. On the 7 interpolating folds, +L_mono beats RF on Cell1, Cell5 and beats its own lam_mono = 0 version (Causal LSTM+Attn) on Cell1, Cell5, Cell8; nested selection chose lam_mono = 0 on 1 of 8 folds (Cell3), where the two are the same model. Without extrapolation, +L_mono beats RF on some folds, unlike NASA.
+
+RMSE (Ah), mean ± std over 5 seeds; last column = mean over cells:
+
+| model | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 | mean |
+|---|---|---|---|---|---|---|---|---|---|
+| RF | 0.0018 ± 0.0001 | 0.0096 ± 0.0001 | 0.0014 ± 0.0000 | 0.0048 ± 0.0000 | 0.0026 ± 0.0001 | 0.0029 ± 0.0001 | 0.0059 ± 0.0000 | 0.0026 ± 0.0000 | 0.0040 |
+| GRU | 0.0031 ± 0.0003 | 0.0081 ± 0.0001 | 0.0022 ± 0.0003 | 0.0070 ± 0.0004 | 0.0023 ± 0.0002 | 0.0053 ± 0.0002 | 0.0076 ± 0.0005 | 0.0056 ± 0.0004 | 0.0052 |
+| Causal LSTM+Attn | 0.0016 ± 0.0001 | 0.0081 ± 0.0003 | 0.0016 ± 0.0004 | 0.0056 ± 0.0024 | 0.0021 ± 0.0003 | 0.0033 ± 0.0004 | 0.0084 ± 0.0017 | 0.0046 ± 0.0006 | 0.0044 |
+| +L_mono | 0.0015 ± 0.0001 | 0.0081 ± 0.0003 | 0.0016 ± 0.0004 | 0.0062 ± 0.0018 | 0.0021 ± 0.0003 | 0.0033 ± 0.0004 | 0.0085 ± 0.0017 | 0.0046 ± 0.0006 | 0.0045 |
+
+RMSE as % of nominal capacity:
+
+| model | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 | mean |
+|---|---|---|---|---|---|---|---|---|---|
+| RF | 0.25 ± 0.01 | 1.30 ± 0.01 | 0.19 ± 0.01 | 0.64 ± 0.00 | 0.35 ± 0.01 | 0.39 ± 0.01 | 0.80 ± 0.00 | 0.35 ± 0.00 | 0.53 |
+| GRU | 0.42 ± 0.04 | 1.09 ± 0.01 | 0.30 ± 0.05 | 0.94 ± 0.06 | 0.31 ± 0.03 | 0.71 ± 0.02 | 1.03 ± 0.06 | 0.76 ± 0.06 | 0.70 |
+| Causal LSTM+Attn | 0.21 ± 0.01 | 1.09 ± 0.04 | 0.21 ± 0.06 | 0.75 ± 0.32 | 0.29 ± 0.05 | 0.44 ± 0.05 | 1.14 ± 0.23 | 0.63 ± 0.08 | 0.59 |
+| +L_mono | 0.21 ± 0.01 | 1.09 ± 0.04 | 0.21 ± 0.06 | 0.83 ± 0.24 | 0.28 ± 0.05 | 0.44 ± 0.05 | 1.14 ± 0.23 | 0.63 ± 0.08 | 0.61 |
+
+Per fold: selected lam_mono, eps_relax, and whether the test cell leaves the training range
+("train min" = lowest training or validation target of the fold). Points after a missing
+point cannot be targets until 5 consecutive points are recorded again; this drops
+Cell5's 0.456 Ah point at cycle 5000 (after missing 4700 and 4900).
+
+| test cell | lam_mono | eps_relax (Ah) | train min (Ah) | test min (Ah) | targets below train min | recorded points never a target |
+|---|---|---|---|---|---|---|
+| Cell1 | 10 | 0.00015 | 0.5014 | 0.5600 | 0 | 0 100 200 300 400 1600 1800 1900 2000 2100 2200 3500 3600 3700 3800 3900 4800 5000 5100 5200 5300 5400 |
+| Cell2 | 10 | -0.00000 | 0.5582 | 0.5014 | 6 | 0 100 200 300 400 1600 1800 1900 2000 2100 2200 3500 3600 3700 3800 3900 4800 5000 5100 5200 5300 5400 |
+| Cell3 | 0 | 0.00019 | 0.5014 | 0.5659 | 0 | 0 100 200 300 400 1600 1800 1900 2000 2100 2200 3500 3600 3700 3800 3900 4800 5000 5100 5200 5300 5400 |
+| Cell4 | 100 | 0.00019 | 0.5014 | 0.5878 | 0 | 0 100 200 300 400 1600 1800 1900 2000 2100 2200 3500 3600 3700 3800 3900 4800 5000 5100 |
+| Cell5 | 100 | 0.00019 | 0.5014 | 0.6090 | 0 | 0 100 200 300 400 1600 1800 1900 2000 2100 2200 3500 3600 3700 3800 3900 4800 5000 |
+| Cell6 | 100 | 0.00019 | 0.5014 | 0.5860 | 0 | 0 100 200 300 400 1600 1800 1900 2000 2100 2200 3500 3600 3700 3800 3900 4800 5000 |
+| Cell7 | 100 | 0.00019 | 0.5014 | 0.5828 | 0 | 0 100 200 300 400 1600 1800 1900 2000 2100 2200 3500 3600 3700 3800 3900 4800 5000 5100 5200 5300 5400 |
+| Cell8 | 10 | 0.00019 | 0.5014 | 0.5582 | 0 | 0 100 300 400 500 600 700 1600 1800 1900 2000 2100 2200 3500 3600 3700 3800 3900 4800 5000 5100 5200 5300 5400 |
+
+Spikes (predicted increases > eps_relax between test targets 100 cycles apart). eps_relax
+is the 95th percentile of measured 100-cycle changes in the training cells:
+-0.00000 to 0.00019 Ah, so nearly any predicted rise counts.
+
+| model | Cell1 | Cell2 | Cell3 | Cell4 | Cell5 | Cell6 | Cell7 | Cell8 |
+|---|---|---|---|---|---|---|---|---|
+| RF | 2.4 ± 1.1 | 6.4 ± 1.1 | 2.0 ± 1.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 1.8 ± 1.3 | 1.2 ± 0.8 |
+| GRU | 4.6 ± 0.9 | 4.4 ± 1.1 | 2.4 ± 1.1 | 0.2 ± 0.4 | 0.2 ± 0.4 | 0.0 ± 0.0 | 6.2 ± 2.3 | 3.0 ± 1.2 |
+| Causal LSTM+Attn | 5.8 ± 1.3 | 6.4 ± 1.1 | 1.8 ± 0.4 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 3.8 ± 1.1 | 4.8 ± 0.8 |
+| +L_mono | 5.8 ± 1.3 | 6.4 ± 1.1 | 1.8 ± 0.4 | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 3.8 ± 1.1 | 4.8 ± 0.8 |
+| **Measured capacity** | **5** | **8** | **2** | **0** | **0** | **0** | **3** | **3** |
+
+
+## 11. Limitations
 
 - Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
   cannot be tested, and leave-one-cell-out has only 3 training cells per fold.
