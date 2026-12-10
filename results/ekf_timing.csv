@@ -1,0 +1,3 @@
+run,steps,us_per_step,machine,python,numpy,note
+NASA discharges (all cells),185085.0,174.87920731045224,"Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",3.13.7,2.5.5,Python/NumPy wall clock on this PC; untested on embedded hardware
+WLTP simulated (mean over seeds),,188.44163514397763,"Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",3.13.7,2.5.5,Python/NumPy wall clock on this PC; untested on embedded hardware

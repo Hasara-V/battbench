@@ -232,7 +232,89 @@ Summary over the 3 uncensored cells × 4 origin/fit combinations
   contain recovery jumps, and the exponential fit often levels off above 1.4 Ah.
 
 
-## 9. Limitations
+## 9. Edge observer: 2-RC model + adaptive EKF (src/ekf_observer.py)
+
+**Identification (training cells of each fold only).** NASA has no pulse or low-rate
+OCV tests, so the OCV–SOC curve comes from current-weighted averaging of each cycle's
+1.5 A charge and 2 A discharge curves, and (R0, R1, tau1, R2, tau2) from least-squares
+fits of the full model to every 5th training discharge. A first method (load-off
+jump and end-of-discharge relaxation) was rejected because it gave an OCV above the
+rest voltage at full charge (details in the script docstring).
+
+| fold (test cell) | R0 (Ω) | R1 (Ω) | tau1 (s) | R2 (Ω) | tau2 (s) | fit RMSE (mV) | OCV at SOC 1 (V) | rest V before discharge (V) |
+|---|---|---|---|---|---|---|---|---|
+| B0005 | 0.1365 | 0.0465 | 6.6 | 0.0000 | 200 | 78 | 4.304 | 4.188 |
+| B0006 | 0.1426 | 0.0377 | 5.0 | 0.0000 | 200 | 79 | 4.300 | 4.197 |
+| B0007 | 0.1569 | 0.0342 | 5.0 | 0.0000 | 200 | 100 | 4.310 | 4.188 |
+| B0018 | 0.1539 | 0.0386 | 5.0 | 0.0000 | 200 | 79 | 4.306 | 4.196 |
+
+- The data do not support two RC branches: R2 sits at its lower bound (0 Ω) in 4 of 4
+  folds, tau1 at its lower bound (5 s) in 3 of 4 and tau2 at its lower
+  bound (200 s) in 4 of 4. With constant-current discharges sampled every
+  ~9–19 s, the fit reduces to R0 plus one fast branch below the sampling resolution.
+- The OCV at SOC = 1 is 103–122 mV above the measured rest
+  voltage, so the OCV curve is still too high near full charge (the extension above the
+  charge's CC range overshoots). SOC starts from this curve, which biases early-cycle SOC.
+- Median full-curve fit error is 78–100 mV.
+
+**SOC vs Coulomb counting** (cycle's own measured capacity; the AEKF uses the previous
+cycle's capacity). The reference integrates the same current, so it is not independent
+ground truth.
+
+| cell | SOC RMSE per cycle (mean ± std) | max abs SOC error (median over cycles) | voltage innovation RMSE (mV, median) |
+|---|---|---|---|
+| B0005 | 0.025 ± 0.013 | 0.066 | 46 |
+| B0006 | 0.026 ± 0.013 | 0.076 | 41 |
+| B0007 | 0.031 ± 0.012 | 0.064 | 60 |
+| B0018 | 0.024 ± 0.011 | 0.076 | 42 |
+
+**AEKF R0 vs impedance.** R0 at the end of each discharge vs Re and Re + Rct of the
+nearest impedance record. Early cycles have no impedance record nearby (gaps up to
+389 h), so correlations are also given for records within 24 h.
+
+| cell | cycles within 24 h | Pearson R0–Re (all) | Pearson R0–Re (≤24 h) | Pearson R0–(Re+Rct) (≤24 h) | Spearman R0–(Re+Rct) (≤24 h) | Spearman R0–cycle | Spearman Re–cycle |
+|---|---|---|---|---|---|---|---|
+| B0005 | 149 | 0.84 | 0.81 | 0.87 | 0.84 | 0.96 | 0.85 |
+| B0006 | 149 | 0.98 | 0.98 | 0.99 | 0.98 | 0.99 | 0.96 |
+| B0007 | 149 | 0.94 | 0.94 | 0.95 | 0.97 | 0.97 | 0.97 |
+| B0018 | 132 | 0.80 | 0.80 | 0.75 | 0.71 | 0.95 | 0.81 |
+
+- R0 and the impedance values both rise with ageing (Spearman with cycle
+  0.95–0.99 for R0, 0.81–0.97 for Re), so much of the
+  correlation is the shared trend, not cycle-to-cycle agreement.
+- The AEKF R0 is in the range of Re + Rct rather than Re (see `results/ekf_r0_vs_impedance.png`):
+  with this sampling it includes fast polarisation, not only the ohmic resistance.
+
+**WLTP-derived load — SIMULATED, not measured.** WLTP speed → vehicle model → battery
+power, scaled to one 18650 cell so the peak discharge current is 2C
+(equivalent to a pack of 3110 cells). The truth comes from the same 2-RC
+model with R0 × 1.3, 5 mV / 10 mA noise; the AEKF starts at SOC
+0.75 (true 0.95) with the un-aged R0. Mean ± std over 5 noise seeds:
+SOC RMSE after 600 s 0.0035 ± 0.0002; time until |SOC error| stays below
+2%: 361 ± 34 s; final R0 error 0.49 ± 0.75 %. Because truth
+and filter share the model structure, this only shows that the filter converges on a
+dynamic load; it says nothing about accuracy on a real cell.
+
+**Compute time.** 175 µs per filter step in Python/NumPy on this PC
+(Intel64 Family 6 Model 154 Stepping 3, GenuineIntel, Python 3.13.7), over 185085 steps. Nothing was run on a
+microcontroller: timing and memory on embedded hardware are untested.
+
+**Bandwidth per charge.** Raw telemetry = 6 channels per sample as float32;
+feature vector = 8 float32 values (dt_cc_s, ica_peak_AhV, ica_peak_V, r0_lr, dTdt_lr, charge_rest_s, charge_T_start_C, cycle).
+
+| cell | samples per charge (median) | raw per charge (median) | feature vector | reduction, median (min–max) |
+|---|---|---|---|---|
+| B0005 | 3741 | 89.8 kB | 32 B | ×2806 (×436–×2925) |
+| B0006 | 3741 | 89.8 kB | 32 B | ×2806 (×436–×2925) |
+| B0007 | 3741 | 89.8 kB | 32 B | ×2806 (×436–×2925) |
+| B0018 | 1966 | 47.2 kB | 32 B | ×1475 (×286–×2833) |
+
+- No compression of the raw stream, timestamps or protocol overhead are modelled; a
+  compressed raw stream would shrink the ratio. Computing the features on the device is
+  untested.
+
+
+## 10. Limitations
 
 - Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
   cannot be tested, and leave-one-cell-out has only 3 training cells per fold.
