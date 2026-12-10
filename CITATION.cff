@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use this software or its results, please cite it as below, and cite the datasets it uses."
+title: "battbench: a leave-one-cell-out benchmark of physics-informed learning for battery capacity prediction"
+type: software
+license: MIT
+authors:
+  - family-names: Wilfred
+    given-names: "P. V. H."
+references:
+  - type: dataset
+    title: "Battery Data Set"
+    authors:
+      - family-names: Saha
+        given-names: B.
+      - family-names: Goebel
+        given-names: K.
+    year: 2007
+    publisher:
+      name: "NASA Prognostics Data Repository, NASA Ames Research Center"
+    url: "https://www.nasa.gov/intelligent-systems-division/discovery-and-systems-health/pcoe/pcoe-data-set-repository/"
+  - type: dataset
+    title: "Oxford Battery Degradation Dataset 1"
+    authors:
+      - family-names: Howey
+        given-names: D.
+      - family-names: Birkl
+        given-names: C.
+    year: 2017
+    publisher:
+      name: "University of Oxford"
+    doi: "10.5287/bodleian:KO2kdmYGg"
+    license: ODbL-1.0

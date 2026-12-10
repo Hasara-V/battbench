@@ -2,3 +2,10 @@ data/
 .venv/
 results/*.csv.gz
 __pycache__/
+
+# not for publication: manuscripts, paper drafts, assistant instructions
+paper/
+*.docx
+*.pdf
+claude.md
+CLAUDE.md
