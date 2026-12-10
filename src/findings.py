@@ -32,6 +32,74 @@ def table(header, rows):
     return "\n".join(out)
 
 
+def rul_section():
+    """Section 8 from results/rul.csv and results/rul_runs.csv (src/rul.py)."""
+    import rul
+    agg = pd.read_csv(R / "rul.csv")
+    runs = pd.read_csv(R / "rul_runs.csv")
+    uncensored = [c for c in CELLS if agg[agg.test_cell == c]["true_eol"].notna().all()]
+    censored = [c for c in CELLS if c not in uncensored]
+    cols = [(o, ft) for o in rul.ORIGINS for ft in rul.FITS]
+    head = ["source"] + [f"origin {o}, {ft}" for o, ft in cols]
+
+    def cell_err(r):
+        if r.n_eol_predicted == 0:
+            return "no EOL"
+        part = f" ({r.n_eol_predicted}/{r.n_seeds})" if r.n_eol_predicted < r.n_seeds else ""
+        sd = 0.0 if pd.isna(r.error_std) else r.error_std
+        return f"{r.error_mean:+.1f} ± {sd:.1f}{part}"
+
+    def cell_false(r):
+        pred = "no EOL" if r.n_eol_predicted == 0 else f"mean {r.pred_eol_mean:.0f}"
+        return f"{r.n_false_eol}/{r.n_seeds} ({pred})"
+
+    blocks = []
+    for c in uncensored + censored:
+        a = agg[agg.test_cell == c].set_index(["source", "origin", "fit"])
+        fmt = cell_err if c in uncensored else cell_false
+        rows = [[s] + [fmt(a.loc[(s, o, ft)]) for o, ft in cols] for s in rul.SOURCES]
+        title = (f"**{c}** (true EOL cycle {a['true_eol'].iloc[0]:.0f}): predicted − true EOL, cycles"
+                 if c in uncensored else
+                 f"**{c}** (never reaches EOL; censored at its last cycle): seeds with a false "
+                 f"EOL forecast at or before the last cycle")
+        blocks.append(f"{title}\n\n{table(head, rows)}")
+
+    u = runs[runs.test_cell.isin(uncensored)]
+    n_fc = len(uncensored) * len(cols)
+    summ = []
+    for s in rul.SOURCES:
+        g = u[u.source == s]
+        per = g.groupby(["test_cell", "origin", "fit"])
+        n_any = int((per["eol_predicted"].sum() > 0).sum())
+        mae = g.loc[g.eol_predicted, "error_cycles"].abs().mean()
+        early = (g.loc[g.eol_predicted, "error_cycles"] < 0).mean()
+        false = runs[(runs.source == s) & runs.test_cell.isin(censored)]
+        summ.append([s, f"{n_any}/{n_fc}", f"{mae:.1f}", f"{early:.0%}",
+                     f"{int(false.false_eol.sum())}/{len(false)}"])
+    return f"""## 8. Remaining useful life (src/rul.py)
+
+Design fixed before any RUL result was seen: from origins {rul.ORIGINS}, each source's
+capacity estimates for cycles {rul.FIRST_CYCLE}..origin are fitted with C = C0 − A·sqrt(n)
+and C = a·exp(b·n) + c and extrapolated to {rul.EOL_AH} Ah (searched up to cycle
+{rul.MAX_HORIZON}). "Measured (oracle input)" fits the measured capacity over the same
+cycles, so it shows how far the extrapolation itself is off with perfect inputs. Error =
+predicted − true EOL (negative = EOL forecast too early). Model values are mean ± std over
+5 seeds; "(k/5)" = only k seeds forecast an EOL; "no EOL" = no seed did. v2 +L_mono and v2
+Causal LSTM+Attn are the same model on B0005 (lam_mono = 0 there).
+
+{chr(10).join(chr(10) + b + chr(10) for b in blocks)}
+Summary over the {len(uncensored)} uncensored cells × {len(cols)} origin/fit combinations
+(per-seed errors pooled; MAE only over seeds that forecast an EOL):
+
+{table(["source", "combinations with an EOL forecast", "MAE (cycles)", "share forecast too early", f"false EOL on {', '.join(censored)} (seeds)"], summ)}
+
+- The extrapolation step is a large error source on its own: the oracle, fitted to
+  the measured capacity, is also off by tens of cycles or forecasts no EOL in several
+  combinations. Windows of {rul.ORIGINS[0] - rul.FIRST_CYCLE + 1}–{rul.ORIGINS[-1] - rul.FIRST_CYCLE + 1} cycles
+  contain recovery jumps, and the exponential fit often levels off above {rul.EOL_AH} Ah.
+"""
+
+
 def main():
     eol = pd.read_csv(R / "nasa_eol.csv").set_index("cell")
     corr = pd.read_csv(R / "nasa_feature_corr.csv")
@@ -128,6 +196,8 @@ def main():
     hyb_better = [c for c in CELLS if get("Hybrid", c)["rmse_Ah_mean"] < get("v1 Hybrid", c)["rmse_Ah_mean"]]
     rf_all_better = [c for c in CELLS if bl("all", "RF", c)["rmse_Ah_mean"] < rf[c]["rmse_Ah_mean"]]
     v1_test = v1["rmse_Ah_mean"]
+
+    rul_md = rul_section()
 
     text = f"""# Findings so far
 
@@ -233,7 +303,9 @@ and a count of zero means the model smooths through them.
 
 {table(["model"] + CELLS, spike_rows)}
 
-## 8. Limitations
+{rul_md}
+
+## 9. Limitations
 
 - Four cells, one chemistry, all at 24 °C: the temperature dependence of the SEI term
   cannot be tested, and leave-one-cell-out has only 3 training cells per fold.
