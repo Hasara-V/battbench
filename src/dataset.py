@@ -69,14 +69,18 @@ def load_table():
 
 
 def _windows(g, features, lookback):
-    """Windows for one cell: X (n, lookback, f), y (n,), target cycles (n,)."""
+    """Windows for one cell: X (n, lookback, f), y (n,), target cycles (n,), and the
+    per-step targets Y_seq / cycle_seq (n, lookback): step k of a window targets the
+    capacity one cycle after input step k, so the last step equals y."""
     x = g[features].to_numpy(float)
     # Same start for every feature set, so all sets are scored on the same targets.
     first = int(np.argmax(np.isfinite(g[ALL_COLUMNS].to_numpy(float)).all(axis=1)))
     cap, cyc = g["capacity_Ah"].to_numpy(float), g["cycle"].to_numpy()
     ends = np.arange(first + lookback - 1, len(g) - 1)
     X = np.stack([x[e - lookback + 1:e + 1] for e in ends])
-    return X, cap[ends + 1], cyc[ends + 1]
+    Y_seq = np.stack([cap[e - lookback + 2:e + 2] for e in ends])
+    C_seq = np.stack([cyc[e - lookback + 2:e + 2] for e in ends])
+    return X, cap[ends + 1], cyc[ends + 1], Y_seq, C_seq
 
 
 def make_split(table, test_cell, features=INPUTS, lookback=LOOKBACK):
@@ -84,7 +88,8 @@ def make_split(table, test_cell, features=INPUTS, lookback=LOOKBACK):
 
     Returns a dict of arrays: X_train, y_train, X_val, y_val (validation = every
     VAL_EVERY-th block of VAL_BLOCK windows of each training cell), X_test, y_test,
-    and the matching *_cell / *_cycle metadata.
+    the matching *_cell / *_cycle metadata, and per-step targets Y_*_seq /
+    *_cycle_seq for many-to-many models.
     """
     train_rows = table[table["cell"] != test_cell]
     mean = train_rows[features].mean()
@@ -94,20 +99,22 @@ def make_split(table, test_cell, features=INPUTS, lookback=LOOKBACK):
 
     parts = {"train": [], "val": [], "test": []}
     for cell, g in scaled.groupby("cell", sort=False):
-        X, y, cyc = _windows(g, features, lookback)
+        X, y, cyc, Ys, Cs = _windows(g, features, lookback)
         if cell == test_cell:
-            parts["test"].append((X, y, cyc, cell))
+            parts["test"].append((X, y, cyc, Ys, Cs, cell))
             continue
         val = (np.arange(len(y)) // VAL_BLOCK) % VAL_EVERY == VAL_EVERY - 1
-        parts["train"].append((X[~val], y[~val], cyc[~val], cell))
-        parts["val"].append((X[val], y[val], cyc[val], cell))
+        parts["train"].append((X[~val], y[~val], cyc[~val], Ys[~val], Cs[~val], cell))
+        parts["val"].append((X[val], y[val], cyc[val], Ys[val], Cs[val], cell))
 
     out = {"features": list(features), "scaler_mean": mean, "scaler_std": std}
     for name, items in parts.items():
         out[f"X_{name}"] = np.concatenate([p[0] for p in items]).astype(np.float32)
         out[f"y_{name}"] = np.concatenate([p[1] for p in items]).astype(np.float32)
         out[f"{name}_cycle"] = np.concatenate([p[2] for p in items])
-        out[f"{name}_cell"] = np.concatenate([[p[3]] * len(p[1]) for p in items])
+        out[f"Y_{name}_seq"] = np.concatenate([p[3] for p in items]).astype(np.float32)
+        out[f"{name}_cycle_seq"] = np.concatenate([p[4] for p in items])
+        out[f"{name}_cell"] = np.concatenate([[p[5]] * len(p[1]) for p in items])
     return out
 
 
