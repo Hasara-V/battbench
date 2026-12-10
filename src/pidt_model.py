@@ -134,18 +134,23 @@ def physics_losses(pred_ah, sqrt_n, p):
     return l_mono, l_sei
 
 
-def fit_pidt(split, p, seed, attention, lam_mono, lam_sei, hybrid):
-    """Train one model; return (next-cycle predictions on val and test in Ah, epochs)."""
+def fit_pidt(split, p, seed, attention, lam_mono, lam_sei, hybrid, model_cls=None):
+    """Train one model; return (next-cycle predictions on val and test in Ah, epochs).
+
+    model_cls (default PIDT) and p["trend"] (default: p itself, the hybrid's
+    C0/A) let src/pidt_v2.py reuse this loop; neither changes this file's runs.
+    """
     torch.set_num_threads(1)
     set_seed(seed)
-    model = PIDT(split["X_train"].shape[2], attention)
+    model = (model_cls or PIDT)(split["X_train"].shape[2], attention)
     y_mu, y_sd = float(split["y_train"].mean()), float(split["y_train"].std())
 
     def tensors(name):
         X = torch.from_numpy(split[f"X_{name}"])
         Y = torch.from_numpy(split[f"Y_{name}_seq"])
         sq = torch.from_numpy(np.sqrt(split[f"{name}_cycle_seq"]).astype(np.float32))
-        base = (torch.from_numpy(sqrt_trend(split[f"{name}_cycle_seq"], p).astype(np.float32))
+        base = (torch.from_numpy(sqrt_trend(split[f"{name}_cycle_seq"], p.get("trend", p))
+                                 .astype(np.float32))
                 if hybrid else torch.zeros_like(Y))
         return X, Y, sq, base
 
