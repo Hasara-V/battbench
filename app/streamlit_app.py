@@ -36,12 +36,17 @@ SAMPLE_FILES = {
     "B0018 full history (132 charges, with rest time)": SAMPLES / "nasa_B0018_full_history.csv",
     "B0005 single charge (cycle 80, no rest time)": SAMPLES / "nasa_B0005_single_charge.csv",
 }
+SAMPLE_CELLS = {name: path.name.split("_")[1] for name, path in SAMPLE_FILES.items()}
 MAIN_LABEL, QUICK_LABEL = "30-cycle RF", "quick estimate, less accurate"
+SHORT_LABEL = {MAIN_LABEL: "30-cycle RF", QUICK_LABEL: "Quick estimate"}
+MEASURED_SAMPLE = "Measured (sample cell, in training data)"
+MEASURED_PAD = 10         # cycles of measured capacity shown either side of the predictions
 
 # Categorical slots 1-2 of the validated default palette (light / dark steps); measured
 # data in primary ink.
 PALETTE = {"light": {"s1": "#2a78d6", "s2": "#eb6834", "ink": "#0b0b0b", "muted": "#52514e"},
            "dark": {"s1": "#3987e5", "s2": "#d95926", "ink": "#f0efec", "muted": "#c3c2b7"}}
+GREY = {"light": "#8a8985", "dark": "#8f8e88"}
 
 st.set_page_config(page_title="battbench", layout="wide")
 
@@ -51,7 +56,7 @@ def colors():
         mode = st.context.theme.type or "light"
     except AttributeError:
         mode = "light"
-    return PALETTE.get(mode, PALETTE["light"])
+    return {**PALETTE.get(mode, PALETTE["light"]), "grey": GREY.get(mode, GREY["light"])}
 
 
 # ---------------------------------------------------------------- data
@@ -120,23 +125,37 @@ def eol_rule(eol, c):
     return rule + label
 
 
-def series_chart(lines, bands, measured, eol, domain, range_, x_title, y_min=None):
-    """Lines + 90% bands per series, optional measured line, EOL rule, shared hover."""
+def series_chart(lines, bands, measured, eol, domain, range_, x_title):
+    """Lines + 90% bands per series, optional measured line, EOL rule, shared hover.
+    With a single predicted cycle, a point with a 90% error bar replaces line and band."""
     c = colors()
-    color = alt.Color("series:N", scale=alt.Scale(domain=domain, range=range_),
-                      legend=alt.Legend(orient="top", title=None))
+    scale = alt.Scale(domain=domain, range=range_)
+    # Legend on the line colour only; the bands use the same scale on fill, without legend.
+    color = alt.Color("series:N", scale=scale,
+                      legend=alt.Legend(orient="top", title=None, symbolType="stroke",
+                                        symbolStrokeWidth=3))
+    fill = alt.Fill("series:N", scale=scale, legend=None)
     y_vals = pd.concat([lines["value"], bands["lower"], bands["upper"],
                         measured["value"] if measured is not None else pd.Series(dtype=float),
                         pd.Series([eol])])
-    y_scale = alt.Scale(domain=[min(y_vals.min(), y_min or y_vals.min()) * 0.98, y_vals.max() * 1.01])
-    x = alt.X("cycle:Q", title=x_title)
-    band = alt.Chart(bands).mark_area(opacity=0.18).encode(
-        x=x, y=alt.Y("lower:Q", scale=y_scale, title="Capacity (Ah)"), y2="upper:Q", color=color)
-    line = alt.Chart(lines).mark_line(strokeWidth=2).encode(x=x, y=alt.Y("value:Q", scale=y_scale), color=color)
-    layers = [band, line]
+    y_scale = alt.Scale(domain=[y_vals.min() * 0.98, y_vals.max() * 1.01])
+    x_vals = pd.concat([lines["cycle"]] + ([measured["cycle"]] if measured is not None else []))
+    lo, hi = x_vals.min(), x_vals.max()
+    x_scale = alt.Scale(domain=[lo - 1, hi + 1] if hi - lo < 2 else [lo, hi], nice=False)
+    x = alt.X("cycle:Q", title=x_title, scale=x_scale, axis=alt.Axis(format="d", tickMinStep=1))
+    y = alt.Y("value:Q", scale=y_scale, title="Capacity (Ah)")
+    single = lines["cycle"].nunique() == 1
+    if single:
+        layers = [alt.Chart(bands).mark_errorbar(ticks=True, thickness=2).encode(
+                      x=x, y=alt.Y("lower:Q", scale=y_scale, title="Capacity (Ah)"), y2="upper:Q",
+                      color=alt.Color("series:N", scale=scale, legend=None)),
+                  alt.Chart(lines).mark_point(filled=True, size=90, opacity=1).encode(x=x, y=y, color=color)]
+    else:
+        layers = [alt.Chart(bands).mark_area(fillOpacity=0.18).encode(
+                      x=x, y=alt.Y("lower:Q", scale=y_scale, title="Capacity (Ah)"), y2="upper:Q", fill=fill),
+                  alt.Chart(lines).mark_line(strokeWidth=2).encode(x=x, y=y, color=color)]
     if measured is not None:
-        layers.append(alt.Chart(measured).mark_line(strokeWidth=2).encode(
-            x=x, y=alt.Y("value:Q", scale=y_scale), color=color))
+        layers.append(alt.Chart(measured).mark_line(strokeWidth=2).encode(x=x, y=y, color=color))
     tips = pd.concat([lines, measured] if measured is not None else [lines])
     tips = tips.pivot_table(index="cycle", columns="series", values="value").reset_index()
     tips = tips.merge(bands.pivot_table(index="cycle", columns="series", values=["lower", "upper"])
@@ -145,7 +164,7 @@ def series_chart(lines, bands, measured, eol, domain, range_, x_title, y_min=Non
     fields = [col for col in tips.columns if col != "cycle"]
     hover = alt.selection_point(fields=["cycle"], nearest=True, on="pointerover", empty=False)
     rule = alt.Chart(tips).mark_rule(color=c["muted"], strokeWidth=1).encode(
-        x="cycle:Q",
+        x=alt.X("cycle:Q", scale=x_scale),
         opacity=alt.condition(hover, alt.value(0.6), alt.value(0)),
         tooltip=[alt.Tooltip("cycle:Q", title="cycle")]
         + [alt.Tooltip(f"{f}:Q", title=f, format=".4f") for f in fields],
@@ -262,28 +281,37 @@ model ("{QUICK_LABEL}").
     a.metric(f"Predicted capacity, cycle {int(last.predicts_cycle)}", f"{last.capacity_Ah:.3f} Ah",
              help=f"90% interval {last.lower_Ah:.3f}–{last.upper_Ah:.3f} Ah")
     b.metric("SOH", f"{last.soh_pct:.1f}%", help=f"90% interval {last.soh_lower_pct:.1f}–{last.soh_upper_pct:.1f}%")
-    d.metric("Model", last.model)
+    d.metric("Model", SHORT_LABEL[last.model],
+             help="Single-charge model: less accurate than the 30-cycle RF." if last.model == QUICK_LABEL
+             else f"Uses the last {models()['main']['lookback']} charges.")
 
     plot = ok.assign(series=ok.model, value=ok.capacity_Ah, cycle=ok.predicts_cycle)
     lines = plot[["cycle", "series", "value"]]
     bands = plot.rename(columns={"lower_Ah": "lower", "upper_Ah": "upper"})[["cycle", "series", "lower", "upper"]]
     nom = models()["main"]["nominal_Ah"]
-    chart = series_chart(lines, bands, None, EOL_FRACTION * nom, [MAIN_LABEL, QUICK_LABEL],
-                         [c["s1"], c["s2"]], "Predicted cycle")
-    mark = "line" if len(ok) > 1 else "point"
-    if mark == "point":
-        chart = alt.layer(chart, alt.Chart(lines).mark_point(filled=True, size=80).encode(
-            x="cycle:Q", y="value:Q", color=alt.Color("series:N", scale=alt.Scale(
-                domain=[MAIN_LABEL, QUICK_LABEL], range=[c["s1"], c["s2"]]), legend=None)))
-    st.altair_chart(chart, width="stretch")
-    st.caption("Predicted next-cycle capacity with its 90% interval (split-conformal; a target, not a guarantee).")
+    domain, range_, measured = [MAIN_LABEL, QUICK_LABEL], [c["s1"], c["s2"]], None
+    if src in SAMPLE_CELLS:
+        meas = load_explore()[1]
+        lo, hi = lines["cycle"].min() - MEASURED_PAD, lines["cycle"].max() + MEASURED_PAD
+        m = meas[(meas.dataset == "NASA") & (meas.cell == SAMPLE_CELLS[src]) & meas.cycle.between(lo, hi)]
+        measured = m.assign(series=MEASURED_SAMPLE, value=m.capacity_Ah)[["cycle", "series", "value"]]
+        domain, range_ = domain + [MEASURED_SAMPLE], range_ + [c["grey"]]
+    st.altair_chart(series_chart(lines, bands, measured, EOL_FRACTION * nom, domain, range_,
+                                 "Predicted cycle"), width="stretch")
+    st.caption("Predicted next-cycle capacity with its 90% interval (split-conformal; a target, not a guarantee)."
+               + (" The grey line is the sample cell's measured capacity; the models were trained on "
+                  "this cell, so the agreement is not a test." if measured is not None else ""))
 
-    show = t[["cycle", "predicts_cycle", "capacity_Ah", "soh_pct", "lower_Ah", "upper_Ah", "model"]].rename(
+    show = t[["cycle", "predicts_cycle", "capacity_Ah", "soh_pct", "lower_Ah", "upper_Ah", "model"]].assign(
+        model=t["model"].fillna("—")).rename(
         columns={"capacity_Ah": "capacity (Ah)", "soh_pct": "SOH (%)",
                  "lower_Ah": "90% lower (Ah)", "upper_Ah": "90% upper (Ah)", "model": "model used"})
     st.dataframe(show.style.format({"capacity (Ah)": "{:.4f}", "SOH (%)": "{:.1f}",
                                     "90% lower (Ah)": "{:.4f}", "90% upper (Ah)": "{:.4f}"}, na_rep="—"),
                  hide_index=True, width="stretch")
+    if t["capacity_Ah"].isna().any():
+        st.caption("— = no prediction for that cycle: no earlier charge has supplied every input "
+                   "yet (see the warnings above).")
     st.download_button("Download predictions (with per-cycle warnings)",
                        t.to_csv(index=False).encode(), "battbench_predictions.csv", "text/csv")
 
