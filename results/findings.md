@@ -87,6 +87,24 @@ all = the original 8 inputs including rest time, start temperature and short_res
   B0006, B0007, B0018: for RF, the rest-time columns help rather than hurt.
   physics_valid is the main set because it removes the CNN/LSTM/GRU failure on B0018.
 
+**Single-charge RF (`src/train_final.py`).** The fixed RF with physics_valid inputs
+from one charge only (window = 1), same leave-one-cell-out protocol. Window-1 targets start
+at cycle 3; "shared targets" are the cycles the 30-cycle RF also predicts (from cycle
+32).
+
+| model | B0005 | B0006 | B0007 | B0018 |
+|---|---|---|---|---|
+| RF, window 1, all targets | 0.060 ± 0.002 | 0.096 ± 0.001 | 0.070 ± 0.002 | 0.051 ± 0.001 |
+| RF, window 1, shared targets | 0.065 ± 0.002 | 0.093 ± 0.001 | 0.076 ± 0.003 | 0.040 ± 0.002 |
+| RF, window 30 | 0.043 ± 0.001 | 0.080 ± 0.001 | 0.040 ± 0.000 | 0.057 ± 0.000 |
+
+- On shared targets the 30-cycle window is better on B0005, B0006, B0007 and worse on
+  B0018.
+- The app's models are these two RFs refitted on all four cells. Their 90% half-widths q
+  (same rule as section 11, from the pooled leave-one-cell-out residuals above, mean ± std
+  over seeds): window 30 0.0879 ± 0.0011 Ah, window 1
+  0.1152 ± 0.0015 Ah.
+
 ## 4–5. Physics-informed models
 
 v1 = bidirectional LSTM, lambdas chosen on the overlapping validation split.

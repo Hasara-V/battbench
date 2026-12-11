@@ -9,3 +9,4 @@ paper/
 *.pdf
 claude.md
 CLAUDE.md
+.pytest_cache/

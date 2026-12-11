@@ -419,6 +419,37 @@ Oxford has no EOL ranges: its only points below 70% of nominal are single-point 
 """
 
 
+def window1_section():
+    """Single-charge RF paragraph for section 3 from results/rf_window1.csv
+    (src/train_final.py); empty until that script has run."""
+    if not (R / "rf_window1.csv").exists():
+        return ""
+    w = pd.read_csv(R / "rf_window1.csv").set_index(["targets", "test_cell"])
+    q = pd.read_csv(R / "final_rf_conformal_q.csv").groupby("model")["q_Ah"].agg(["mean", "std"])
+    first = lambda t: int(w.loc[t, "first_cycle"].iloc[0])
+    rows = [["RF, window 1, all targets"] + [pm(w.loc[("all_window1", c)], "rmse_Ah") for c in CELLS],
+            ["RF, window 1, shared targets"]
+            + [pm(w.loc[("shared_with_window30", c)], "rmse_Ah") for c in CELLS],
+            ["RF, window 30"] + [pm(w.loc[("shared_with_window30", c)], "window30_rmse_Ah") for c in CELLS]]
+    shared = w.loc["shared_with_window30"]
+    better = [c for c in CELLS if shared.loc[c, "rmse_Ah_mean"] < shared.loc[c, "window30_rmse_Ah_mean"]]
+    worse = [c for c in CELLS if c not in better]
+    return f"""**Single-charge RF (`src/train_final.py`).** The fixed RF with physics_valid inputs
+from one charge only (window = 1), same leave-one-cell-out protocol. Window-1 targets start
+at cycle {first("all_window1")}; "shared targets" are the cycles the 30-cycle RF also predicts (from cycle
+{first("shared_with_window30")}).
+
+{table(["model"] + CELLS, rows)}
+
+- On shared targets the 30-cycle window is better on {", ".join(worse) or "no cell"} and worse on
+  {", ".join(better) or "no cell"}.
+- The app's models are these two RFs refitted on all four cells. Their 90% half-widths q
+  (same rule as section 11, from the pooled leave-one-cell-out residuals above, mean ± std
+  over seeds): window 30 {q.loc['main', 'mean']:.4f} ± {q.loc['main', 'std']:.4f} Ah, window 1
+  {q.loc['quick', 'mean']:.4f} ± {q.loc['quick', 'std']:.4f} Ah.
+"""
+
+
 def main():
     eol = pd.read_csv(R / "nasa_eol.csv").set_index("cell")
     corr = pd.read_csv(R / "nasa_feature_corr.csv")
@@ -520,6 +551,7 @@ def main():
     ekf_md = ekf_section()
     oxford_md = oxford_section()
     conformal_md = conformal_section()
+    window1_md = window1_section()
 
     text = f"""# Findings so far
 
@@ -590,6 +622,7 @@ all = the original 8 inputs including rest time, start temperature and short_res
   {", ".join(rf_all_better)}: for RF, the rest-time columns help rather than hurt.
   physics_valid is the main set because it removes the CNN/LSTM/GRU failure on B0018.
 
+{window1_md}
 ## 4–5. Physics-informed models
 
 v1 = bidirectional LSTM, lambdas chosen on the overlapping validation split.
