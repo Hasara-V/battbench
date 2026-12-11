@@ -302,13 +302,14 @@ model ("{QUICK_LABEL}").
                + (" The grey line is the sample cell's measured capacity; the models were trained on "
                   "this cell, so the agreement is not a test." if measured is not None else ""))
 
-    show = t[["cycle", "predicts_cycle", "capacity_Ah", "soh_pct", "lower_Ah", "upper_Ah", "model"]].assign(
-        model=t["model"].fillna("—")).rename(
-        columns={"capacity_Ah": "capacity (Ah)", "soh_pct": "SOH (%)",
-                 "lower_Ah": "90% lower (Ah)", "upper_Ah": "90% upper (Ah)", "model": "model used"})
-    st.dataframe(show.style.format({"capacity (Ah)": "{:.4f}", "SOH (%)": "{:.1f}",
-                                    "90% lower (Ah)": "{:.4f}", "90% upper (Ah)": "{:.4f}"}, na_rep="—"),
-                 hide_index=True, width="stretch")
+    # Formatted as text so cycles without a prediction show "—" in every column.
+    fmt = {"capacity_Ah": ("capacity (Ah)", "{:.4f}"), "soh_pct": ("SOH (%)", "{:.1f}"),
+           "lower_Ah": ("90% lower (Ah)", "{:.4f}"), "upper_Ah": ("90% upper (Ah)", "{:.4f}"),
+           "model": ("model used", "{}")}
+    show = t[["cycle", "predicts_cycle"]].copy()
+    for col, (name, f) in fmt.items():
+        show[name] = t[col].map(lambda v, f=f: "—" if pd.isna(v) else f.format(v))
+    st.dataframe(show, hide_index=True, width="stretch")
     if t["capacity_Ah"].isna().any():
         st.caption("— = no prediction for that cycle: no earlier charge has supplied every input "
                    "yet (see the warnings above).")

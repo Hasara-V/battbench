@@ -65,7 +65,9 @@ def test_try_full_history_details(app):
     assert tab.metric[2].value == "30-cycle RF"
     table = tab.dataframe[0].value
     table = getattr(table, "data", table)
-    assert table.loc[table["cycle"] == 1, "model used"].item() == "—"
+    first = table[table["cycle"] == 1].iloc[0]
+    assert (first.drop(["cycle", "predicts_cycle"]) == "—").all()
+    assert (table[table["cycle"] > 1]["model used"] != "—").all()
     assert any("no prediction for that cycle" in c.value for c in tab.caption)
     spec = _spec(tab)
     assert "Measured (sample cell, in training data)" in spec and "errorbar" not in spec

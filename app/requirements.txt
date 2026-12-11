@@ -1,0 +1,12 @@
+# Streamlit Community Cloud installs from this file (next to the main file,
+# app/streamlit_app.py). Only what the app imports, pinned to the project .venv
+# (Python 3.13.7). scikit-learn must match the version that wrote models/*.joblib.
+streamlit==1.68.0
+altair==6.4.0
+pandas==3.1.2
+numpy==2.5.5
+scipy==1.18.1
+scikit-learn==1.9.1
+joblib==1.6.0
+# imported at module level by src/features.py, src/load_nasa.py, src/load_oxford.py
+matplotlib==3.11.2
