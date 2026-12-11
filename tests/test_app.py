@@ -42,3 +42,30 @@ def test_try_samples(app, sample, n_warn_min):
     assert "training" in tab.info[0].value
     assert len(tab.warning) >= n_warn_min
     assert len(tab.dataframe) == 1
+
+
+def _spec(tab):
+    import json
+    return json.dumps([c.proto.spec for c in tab.get("arrow_vega_lite_chart")] or
+                      [str(c.proto) for c in tab.get("vega_lite_chart")])
+
+
+def test_try_single_charge_details(app):
+    app.tabs[1].radio[0].set_value("B0005 single charge (cycle 80, no rest time)").run()
+    tab = app.tabs[1]
+    assert tab.metric[2].value == "Quick estimate"
+    assert "less accurate" in tab.metric[2].proto.help
+    spec = _spec(tab)
+    assert "errorbar" in spec and "Measured (sample cell, in training data)" in spec
+
+
+def test_try_full_history_details(app):
+    app.tabs[1].radio[0].set_value("B0018 full history (132 charges, with rest time)").run()
+    tab = app.tabs[1]
+    assert tab.metric[2].value == "30-cycle RF"
+    table = tab.dataframe[0].value
+    table = getattr(table, "data", table)
+    assert table.loc[table["cycle"] == 1, "model used"].item() == "—"
+    assert any("no prediction for that cycle" in c.value for c in tab.caption)
+    spec = _spec(tab)
+    assert "Measured (sample cell, in training data)" in spec and "errorbar" not in spec
