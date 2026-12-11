@@ -1,5 +1,9 @@
 # battbench
 
+**Live app:** [battbench.streamlit.app](https://battbench.streamlit.app). Explore the held-out
+predictions per cell, or upload charge curves to get a next-cycle capacity estimate with a
+90% interval.
+
 A leave-one-cell-out benchmark that tests whether physics-informed learning
 improves next-cycle battery capacity prediction. The task uses health indicators
 from the charge curve: CC-phase time in a voltage window, ICA peak height and
