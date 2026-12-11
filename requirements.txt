@@ -10,3 +10,7 @@ torch==2.15.0
 
 # Tests (python -m pytest tests)
 pytest==9.2.0
+
+# App (streamlit run app/streamlit_app.py)
+streamlit==1.68.0
+altair==6.4.0
