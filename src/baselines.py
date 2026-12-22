@@ -137,13 +137,15 @@ def summarise(runs):
     return agg.reset_index()
 
 
-def plot_predictions(preds, true, path, feature_set="all"):
+def plot_predictions(preds, true, path, feature_set="all", figsize=(10, 6.5), fonts=None):
     # Categorical slots 1-4 of the validated default palette; truth in primary ink.
     colors = dict(zip(MODELS, ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]))
     ink, muted, grid = "#0b0b0b", "#52514e", "#e5e4e0"
+    # fonts overrides these sizes (figures_aimda.py passes print sizes)
+    fs = {"suptitle": 11, "title": 10, "label": 9, "tick": 8, "legend": 8, **(fonts or {})}
     p = preds[preds["feature_set"] == feature_set]
 
-    fig, axes = plt.subplots(2, 2, figsize=(10, 6.5), dpi=150, sharey=True)
+    fig, axes = plt.subplots(2, 2, figsize=figsize, dpi=150, sharey=True)
     for ax, cell in zip(axes.flat, CELLS):
         t = true[true["cell"] == cell]
         ax.plot(t["cycle"], t["capacity_Ah"], color=ink, lw=1.8, label="True")
@@ -152,20 +154,20 @@ def plot_predictions(preds, true, path, feature_set="all"):
             mean, sd = g.mean(), g.std()
             ax.plot(mean.index, mean, color=colors[m], lw=1.2, label=m)
             ax.fill_between(mean.index, mean - sd, mean + sd, color=colors[m], alpha=0.15, lw=0)
-        ax.set_title(f"Test cell {cell}", loc="left", fontsize=10, color=ink)
+        ax.set_title(f"Test cell {cell}", loc="left", fontsize=fs["title"], color=ink)
         ax.grid(color=grid, lw=0.6)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
         for s in ("left", "bottom"):
             ax.spines[s].set_color(muted)
-        ax.tick_params(colors=muted, labelsize=8)
+        ax.tick_params(colors=muted, labelsize=fs["tick"])
     for ax in axes[1]:
-        ax.set_xlabel("Cycle", fontsize=9, color=ink)
+        ax.set_xlabel("Cycle", fontsize=fs["label"], color=ink)
     for ax in axes[:, 0]:
-        ax.set_ylabel("Capacity (Ah)", fontsize=9, color=ink)
-    axes[0, 0].legend(frameon=False, fontsize=8, ncol=5, loc="lower left", bbox_to_anchor=(0, 1.1))
+        ax.set_ylabel("Capacity (Ah)", fontsize=fs["label"], color=ink)
+    axes[0, 0].legend(frameon=False, fontsize=fs["legend"], ncol=5, loc="lower left", bbox_to_anchor=(0, 1.1))
     fig.suptitle(f"Next-cycle capacity, leave-one-cell-out (inputs: {feature_set}; "
-                 f"mean ± std over {len(SEEDS)} seeds)", x=0.01, ha="left", fontsize=11, color=ink)
+                 f"mean ± std over {len(SEEDS)} seeds)", x=0.01, ha="left", fontsize=fs["suptitle"], color=ink)
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)

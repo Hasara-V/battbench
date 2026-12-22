@@ -97,25 +97,27 @@ def summary(pts):
     return pd.DataFrame(rows)
 
 
-def plot_capacity(pts, path):
+def plot_capacity(pts, path, figsize=(8, 4.5), fonts=None):
     # Categorical palette slots 1-8 of the validated default palette.
     colors = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#8f5bd6", "#d6457a", "#3fb6c6", "#7a7a75"]
     ink, muted, grid = "#0b0b0b", "#52514e", "#e5e4e0"
-    fig, ax = plt.subplots(figsize=(8, 4.5), dpi=150)
+    # fonts overrides these sizes (figures_aimda.py passes print sizes)
+    fs = {"title": 10, "label": 9, "tick": 8, "legend": 8, **(fonts or {})}
+    fig, ax = plt.subplots(figsize=figsize, dpi=150)
     for cell, col in zip(CELLS, colors):
         g = pts[pts["cell"] == cell]
         ax.plot(g["cycle"], g["capacity_Ah"], "-o", ms=2.5, lw=1.2, color=col, label=cell)
-    ax.set_xlabel("Drive cycle", fontsize=9, color=ink)
-    ax.set_ylabel("Capacity, 1C discharge (Ah)", fontsize=9, color=ink)
+    ax.set_xlabel("Drive cycle", fontsize=fs["label"], color=ink)
+    ax.set_ylabel("Capacity, 1C discharge (Ah)", fontsize=fs["label"], color=ink)
     ax.grid(color=grid, lw=0.6)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
     for s in ("left", "bottom"):
         ax.spines[s].set_color(muted)
-    ax.tick_params(colors=muted, labelsize=8)
-    ax.legend(frameon=False, fontsize=8, ncol=4)
+    ax.tick_params(colors=muted, labelsize=fs["tick"])
+    ax.legend(frameon=False, fontsize=fs["legend"], ncol=4)
     ax.set_title("Oxford Dataset 1: capacity at each characterisation point (40 °C)",
-                 loc="left", fontsize=10, color=ink)
+                 loc="left", fontsize=fs["title"], color=ink)
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)

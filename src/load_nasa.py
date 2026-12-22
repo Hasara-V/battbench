@@ -150,31 +150,33 @@ def eol_table(cycles, threshold=EOL_AH):
     return pd.DataFrame(out)
 
 
-def plot_capacity(cycles, path, threshold=EOL_AH):
+def plot_capacity(cycles, path, threshold=EOL_AH, figsize=(7, 4.2), fonts=None):
     # Categorical slots 1-4 of the validated default palette (light mode).
     colors = dict(zip(CELLS, ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]))
     ink, muted = "#0b0b0b", "#52514e"
+    # fonts overrides these sizes (figures_aimda.py passes print sizes)
+    fs = {"title": 11, "label": None, "tick": 8, "legend": 8, "note": 8, **(fonts or {})}
 
-    fig, ax = plt.subplots(figsize=(7, 4.2), dpi=200)
+    fig, ax = plt.subplots(figsize=figsize, dpi=200)
     for cell, g in cycles.groupby("cell", sort=False):
         ax.plot(g["cycle"], g["capacity_Ah"], lw=1.6, color=colors.get(cell), label=cell)
         ax.annotate(cell, (g["cycle"].iloc[-1], g["capacity_Ah"].iloc[-1]),
                     xytext=(4, 0), textcoords="offset points",
-                    va="center", fontsize=8, color=ink)
+                    va="center", fontsize=fs["note"], color=ink)
     ax.axhline(threshold, color=muted, lw=1, ls="--")
-    ax.text(1, threshold, f"EOL {threshold:.2f} Ah", va="bottom", fontsize=8, color=muted)
+    ax.text(1, threshold, f"EOL {threshold:.2f} Ah", va="bottom", fontsize=fs["note"], color=muted)
 
-    ax.set_xlabel("Cycle (discharge #)", color=ink)
-    ax.set_ylabel("Capacity (Ah)", color=ink)
-    ax.set_title("NASA PCoE cells: capacity fade", loc="left", fontsize=11, color=ink)
+    ax.set_xlabel("Cycle (discharge #)", fontsize=fs["label"], color=ink)
+    ax.set_ylabel("Capacity (Ah)", fontsize=fs["label"], color=ink)
+    ax.set_title("NASA PCoE cells: capacity fade", loc="left", fontsize=fs["title"], color=ink)
     ax.grid(axis="y", color="#e5e4e0", lw=0.8)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
     for s in ("left", "bottom"):
         ax.spines[s].set_color(muted)
-    ax.tick_params(colors=muted, labelsize=8)
+    ax.tick_params(colors=muted, labelsize=fs["tick"])
     ax.set_xlim(right=cycles["cycle"].max() * 1.08)
-    ax.legend(frameon=False, fontsize=8, ncol=4, loc="upper right")
+    ax.legend(frameon=False, fontsize=fs["legend"], ncol=4, loc="upper right")
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)

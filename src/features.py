@@ -276,19 +276,25 @@ def notes_stats(feats, curves_by_cycle):
     return pd.DataFrame({"stat": list(stats), "value": list(stats.values())})
 
 
-def plot_features(feats, dt_window, path):
+def plot_features(feats, dt_window, path, figsize=None, fonts=None, ylabels=None,
+                  suptitle=True, wspace=None):
+    """ylabels overrides the y-labels; wspace (column gap) switches to constrained layout."""
     # Categorical slots 1-4 of the validated default palette, same as load_nasa.py.
     colors = dict(zip(CELLS, ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]))
     ink, muted, grid = "#0b0b0b", "#52514e", "#e5e4e0"
+    # fonts overrides these sizes (figures_aimda.py passes print sizes)
+    fs = {"suptitle": 11, "label": 9, "ylabel": 8, "tick": 7, "legend": 7, **(fonts or {})}
     labels = {
         "dt_cc_s": f"Δt CC {dt_window[0]:.2f}→{dt_window[1]:.2f} V (s)",
         "ica_peak_AhV": "ICA peak (Ah/V)",
         "ica_peak_V": "ICA peak voltage (V)",
         "dTdt_max_Kmin": "max dT/dt, early CC (K/min)",
         "r0_ohm": "R0 at charge start (Ω)",
+        **(ylabels or {}),
     }
 
-    fig, axes = plt.subplots(len(FEATURES), 2, figsize=(9, 2.4 * len(FEATURES)), dpi=150)
+    fig, axes = plt.subplots(len(FEATURES), 2, figsize=figsize or (9, 2.4 * len(FEATURES)), dpi=150,
+                             layout="constrained" if wspace is not None else None)
     for r, f in enumerate(FEATURES):
         for c, x in enumerate(["cycle", "capacity_Ah"]):
             ax = axes[r, c]
@@ -298,20 +304,30 @@ def plot_features(feats, dt_window, path):
                 else:
                     ax.scatter(g[x], g[f], s=8, color=colors[cell], label=cell,
                                edgecolors="none", alpha=0.85)
-            ax.set_ylabel(labels[f] if c == 0 else "", fontsize=8, color=ink)
+            ax.set_ylabel(labels[f] if c == 0 else "", fontsize=fs["ylabel"], color=ink)
             if r == len(FEATURES) - 1:
-                ax.set_xlabel("Cycle" if x == "cycle" else "Capacity (Ah)", fontsize=9, color=ink)
+                ax.set_xlabel("Cycle" if x == "cycle" else "Capacity (Ah)", fontsize=fs["label"], color=ink)
             ax.grid(color=grid, lw=0.6)
             for s in ("top", "right"):
                 ax.spines[s].set_visible(False)
             for s in ("left", "bottom"):
                 ax.spines[s].set_color(muted)
-            ax.tick_params(colors=muted, labelsize=7)
-    axes[0, 0].legend(frameon=False, fontsize=7, ncol=4, loc="lower left",
-                      bbox_to_anchor=(0, 1.02))
-    fig.suptitle("NASA charge-curve features vs cycle and vs capacity",
-                 x=0.01, ha="left", fontsize=11, color=ink)
-    fig.tight_layout()
+            ax.tick_params(colors=muted, labelsize=fs["tick"])
+    if wspace is None:
+        axes[0, 0].legend(frameon=False, fontsize=fs["legend"], ncol=4, loc="lower left",
+                          bbox_to_anchor=(0, 1.02))
+    else:
+        # a figure legend, so the constrained layout does not widen the first column for it
+        fig.legend(*axes[0, 0].get_legend_handles_labels(), frameon=False,
+                   fontsize=fs["legend"], ncol=4, loc="outside upper center")
+    if suptitle:
+        fig.suptitle("NASA charge-curve features vs cycle and vs capacity",
+                     x=0.01, ha="left", fontsize=fs["suptitle"], color=ink)
+    if wspace is None:
+        fig.tight_layout()
+    else:
+        fig.align_ylabels(axes[:, 0])
+        fig.get_layout_engine().set(wspace=wspace)
     fig.savefig(path)
     plt.close(fig)
 

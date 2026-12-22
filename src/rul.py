@@ -144,17 +144,21 @@ def aggregate(runs):
     return agg.reset_index()
 
 
-def plot_cell(cell, runs_curves, sources, eol, path):
+def plot_cell(cell, runs_curves, sources, eol, path, figsize=(11, 4), fonts=None,
+              suptitle=True, origin_left=(), bottom=0.12):
+    """origin_left: origins whose label goes left of the line; bottom: legend margin."""
     # Categorical slots 1-3 of the validated default palette; measured in primary ink.
     colors = {"Measured (oracle input)": "#0b0b0b", "RF (physics_valid)": "#2a78d6",
               "v2 +L_mono": "#eb6834", "v2 Causal LSTM+Attn": "#1baf7a"}
     ink, muted, grid = "#0b0b0b", "#52514e", "#e5e4e0"
+    # fonts overrides these sizes (figures_aimda.py passes print sizes)
+    fs = {"suptitle": 10, "title": 10, "label": 9, "tick": 8, "legend": 7, "note": 7, **(fonts or {})}
     meas = sources["Measured (oracle input)"]
     meas = meas[meas.test_cell == cell]
     t_eol, last = eol[cell]
     xmax = max(last, t_eol if not np.isnan(t_eol) else 0) + 60
 
-    fig, axes = plt.subplots(1, len(ORIGINS), figsize=(11, 4), dpi=150, sharey=True)
+    fig, axes = plt.subplots(1, len(ORIGINS), figsize=figsize, dpi=150, sharey=True)
     for ax, origin in zip(axes, ORIGINS):
         ax.plot(meas["cycle"], meas["cap_Ah"], color="#b4b2ac", lw=1.6,
                 label="Measured capacity" if origin == ORIGINS[0] else None)
@@ -168,28 +172,33 @@ def plot_cell(cell, runs_curves, sources, eol, path):
                         label=f"{src}, {fit}" if origin == ORIGINS[0] else None)
         ax.axhline(EOL_AH, color=muted, lw=0.9, ls=":")
         ax.axvline(origin, color=muted, lw=0.9)
-        ax.text(origin, 2.02, f" origin {origin}", fontsize=7, color=muted, va="top")
+        if origin in origin_left:
+            ax.text(origin, 2.02, f"origin {origin} ", fontsize=fs["note"], color=muted,
+                    va="top", ha="right")
+        else:
+            ax.text(origin, 2.02, f" origin {origin}", fontsize=fs["note"], color=muted, va="top")
         if not np.isnan(t_eol):
             ax.axvline(t_eol, color=ink, lw=0.9, ls=":")
-            ax.text(t_eol, 2.02, f" true EOL {t_eol:.0f}", fontsize=7, color=ink, va="top")
+            ax.text(t_eol, 2.02, f" true EOL {t_eol:.0f}", fontsize=fs["note"], color=ink, va="top")
         else:
-            ax.text(last, 2.02, f" censored at {last}", fontsize=7, color=ink, va="top")
+            ax.text(last, 2.02, f" censored at {last}", fontsize=fs["note"], color=ink, va="top")
         ax.set_xlim(0, xmax)
         ax.set_ylim(1.0, 2.05)
-        ax.set_title(f"{cell}, forecast from cycle {origin}", loc="left", fontsize=10, color=ink)
-        ax.set_xlabel("Cycle", fontsize=9, color=ink)
+        ax.set_title(f"{cell}, forecast from cycle {origin}", loc="left", fontsize=fs["title"], color=ink)
+        ax.set_xlabel("Cycle", fontsize=fs["label"], color=ink)
         ax.grid(color=grid, lw=0.6)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
         for s in ("left", "bottom"):
             ax.spines[s].set_color(muted)
-        ax.tick_params(colors=muted, labelsize=8)
-    axes[0].set_ylabel("Capacity (Ah)", fontsize=9, color=ink)
-    fig.legend(frameon=False, fontsize=7, ncol=3, loc="lower center", bbox_to_anchor=(0.5, -0.02))
-    fig.suptitle(f"{cell}: capacity extrapolated to {EOL_AH} Ah (solid = sqrt fit, dashed = "
-                 f"exponential; model curves are means over seeds)", x=0.01, ha="left",
-                 fontsize=10, color=ink)
-    fig.tight_layout(rect=(0, 0.12, 1, 1))
+        ax.tick_params(colors=muted, labelsize=fs["tick"])
+    axes[0].set_ylabel("Capacity (Ah)", fontsize=fs["label"], color=ink)
+    fig.legend(frameon=False, fontsize=fs["legend"], ncol=3, loc="lower center", bbox_to_anchor=(0.5, -0.02))
+    if suptitle:
+        fig.suptitle(f"{cell}: capacity extrapolated to {EOL_AH} Ah (solid = sqrt fit, dashed = "
+                     f"exponential; model curves are means over seeds)", x=0.01, ha="left",
+                     fontsize=fs["suptitle"], color=ink)
+    fig.tight_layout(rect=(0, bottom, 1, 1))
     fig.savefig(path)
     plt.close(fig)
 
