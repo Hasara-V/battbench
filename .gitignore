@@ -7,6 +7,4 @@ __pycache__/
 paper/
 *.docx
 *.pdf
-claude.md
-CLAUDE.md
 .pytest_cache/
