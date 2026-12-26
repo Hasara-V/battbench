@@ -1,27 +1,3 @@
-"""Split-conformal 90% prediction intervals for the fixed RF and v2 +L_mono, on NASA
-and Oxford, propagated to NASA EOL ranges. Implements PLAN_v3.md (fixed before any
-result); see it for the rationale and the limitations stated in advance.
-
-Calibration (never the test cell T): for each other cell H, the model is trained on the
-cells other than T and H (the existing inner splits of pidt_v2.setup() /
-oxford_models.setup(), same hyperparameters; +L_mono with the lam_mono already selected
-for T, lam_sei = 0) and predicts H. Scores = |y - y_hat| pooled over all H, per seed.
-q = k-th smallest score, k = ceil((n + 1)(1 - ALPHA)); interval = [y_hat - q, y_hat + q]
-around the existing outer predictions, which are used as saved (no retraining).
-
-EOL range (NASA): rul.forecast() on (y_hat - q) and (y_hat + q) for cycles
-FIRST_CYCLE..origin; range = [EOL of lower band, EOL of upper band], open if the upper
-band does not cross within rul.MAX_HORIZON.
-
-Each inner fit is cached in results/conformal_cache/; a restart skips cached fits.
-No existing script, cache or results file is modified.
-
-Outputs: results/conformal_inner_residuals.csv, conformal_quantiles.csv,
-         conformal_coverage_runs.csv, conformal_coverage.csv, conformal_eol_runs.csv,
-         conformal_eol.csv, conformal_inner_check.csv, conformal_nasa_bands.png
-Usage:   python src/conformal.py                    inner fits (resumes), then summarise
-         python src/conformal.py --summarise-only
-"""
 import json
 import math
 import os
