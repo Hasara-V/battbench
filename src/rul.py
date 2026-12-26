@@ -1,31 +1,3 @@
-"""Remaining-useful-life (RUL) forecasts from capacity estimates (design fixed before
-any RUL result was seen).
-
-For each test cell (leave-one-cell-out predictions already saved by baselines.py and
-pidt_v2.py) and each prediction origin in ORIGINS:
-  1. take a source's capacity estimates for cycles FIRST_CYCLE..origin only;
-  2. fit C = C0 - A*sqrt(n) and C = a*exp(b*n) + c to them;
-  3. extrapolate to EOL_AH; predicted EOL = first cycle > origin with C < EOL_AH,
-     searched up to MAX_HORIZON (beyond that: no EOL predicted).
-Sources: fixed RF (physics_valid), v2 +L_mono, v2 Causal LSTM+Attn (per seed), and
-measured capacity over the same cycles ("oracle-input extrapolation", one value).
-The models' estimates up to the origin use only inputs up to the origin, so no
-information after the origin enters a forecast.
-
-FIRST_CYCLE = 32 is the first cycle with a model estimate (30-cycle window starting at
-cycle 2); the oracle uses the same cycles so that it differs only in its inputs.
-The exponential fit is deterministic: for each b on B_GRID, a and c are solved by
-linear least squares; the b with the lowest squared error is kept.
-
-RUL error = predicted EOL - true EOL (= predicted RUL - true RUL). B0007 never reaches
-EOL (censored at its last cycle, 168): a forecast is wrong if it predicts EOL at or
-before cycle 168. Mean ± std over the 5 seeds; seeds that predict no EOL are counted
-and left out of the error statistics.
-
-Outputs: results/rul_runs.csv (one row per source/cell/origin/fit/seed),
-         results/rul.csv (aggregated), results/rul_<cell>.png
-Usage:   python src/rul.py
-"""
 from pathlib import Path
 
 import matplotlib
