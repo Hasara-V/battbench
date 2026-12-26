@@ -1,23 +1,3 @@
-"""Print versions of the five AIMDA 2027 paper figures (conference camera-ready).
-
-Same data, colours and line styles as the results/ figures; only the size (final
-printed width in inches, original aspect ratio) and the fonts change, so that no
-text is smaller than 8 pt when printed at that width.
-
-  Fig. 1  NASA capacity fade           load_nasa.plot_capacity      4.9 in
-  Fig. 2  Oxford capacity              load_oxford.plot_capacity    4.6 in
-  Fig. 3  health-indicator grid        features.plot_features       6.0 in
-  Fig. 4  baseline predictions (2x2)   baselines.plot_predictions   6.2 in
-  Fig. 5  EOL extrapolation, B0006     rul.plot_cell                6.2 x 2.8 in
-
-Figs. 3 and 5 have no suptitle (the caption carries it); Fig. 3 uses short y-labels and
-constrained layout, Fig. 5 is taller than the original aspect to fit the legend below.
-
-Inputs:  results/*.csv written by the scripts above (nothing is refitted; rul.run()
-         is deterministic and only re-fits the saved capacity estimates)
-Outputs: figures/aimda/fig1_nasa_capacity.png ... fig5_eol_extrapolation_B0006.png (300 dpi)
-Usage:   python src/figures_aimda.py
-"""
 from pathlib import Path
 
 import matplotlib
