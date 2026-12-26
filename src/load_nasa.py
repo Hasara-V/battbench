@@ -1,19 +1,3 @@
-"""Parse the NASA PCoE battery .mat files (B0005/6/7/18) into tidy tables.
-
-One "cycle" = one discharge (where capacity is measured), paired with the most
-recent charge record that precedes it. Outputs:
-
-  results/nasa_cycles.csv            one row per (cell, cycle): capacity, charge/discharge
-                                     durations and temperature summaries, rest time
-                                     before the charge
-  results/nasa_charge_curves.csv.gz  long table of the paired charge curves
-                                     (cell, cycle, t_s, V, I, T)
-  results/nasa_eol.csv               first cycle with capacity < EOL_AH per cell
-                                     (censored if never reached, e.g. B0007)
-  results/nasa_capacity.png          capacity vs cycle
-
-Usage:  python src/load_nasa.py
-"""
 from datetime import datetime, timedelta
 from pathlib import Path
 
