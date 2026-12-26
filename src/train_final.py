@@ -1,35 +1,3 @@
-"""Final RF models for the battbench app, plus the single-charge (window = 1) RF check.
-
-1. Final models: the fixed RF of src/baselines.py (physics_valid inputs, same
-   hyperparameters), trained on every window of all four NASA cells (no test cell; the
-   leave-one-cell-out results stay those of src/baselines.py and of part 2 below):
-     main  = LOOKBACK-cycle window  -> models/rf_final.joblib
-     quick = single charge (window 1) -> models/rf_quick.joblib, "quick estimate, less accurate"
-   Scaler mean/std come from all four cells, as make_split() does for training cells.
-   Seed FINAL_SEED.
-
-   Conformal half-width q: results/conformal_quantiles.csv holds q per test fold,
-   calibrated for models trained on three cells. For a model trained on all four, the
-   same rule (q = k-th smallest |residual|, k = ceil((n + 1)(1 - ALPHA))) is applied
-   to that model's outer leave-one-cell-out residuals, pooled over the four cells: each
-   comes from a model that never saw that cell. Main: results/baselines_predictions.csv;
-   quick: the window-1 predictions of part 2 (all window-1 targets). q per seed; the
-   bundle stores the mean over seeds. Cells differ and residuals are autocorrelated,
-   so 90% is a target, not a guarantee (as in section 11).
-
-2. Single-charge RF: same RF, physics_valid inputs, window = 1, leave-one-cell-out,
-   5 seeds. Window-1 targets start at cycle 3 rather than 32, so RMSE is reported on
-   all window-1 targets and on the targets shared with the 30-cycle RF.
-
-No results file of another script is modified.
-
-Outputs: models/rf_final.joblib, models/rf_quick.joblib   model + metadata bundles
-         results/final_rf_conformal_q.csv  q per model and seed
-         results/rf_window1_runs.csv       one row per test cell / seed / target set
-         results/rf_window1.csv            mean and std over seeds, next to the 30-cycle RF
-         results/rf_window1_predictions.csv  test predictions per seed
-Usage:   python src/train_final.py
-"""
 import math
 from pathlib import Path
 
