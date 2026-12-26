@@ -1,25 +1,3 @@
-"""Parse the Oxford Battery Degradation Dataset 1 into tidy tables.
-
-Eight Kokam 0.74 Ah pouch cells (SLPB533459H4), cycled at 40 degC with the Artemis
-urban drive cycle and characterised every 100 drive cycles. Each characterisation
-point holds four records, each with t (MATLAB datenum, days), v (V), q (mAh, charge
-since the record start) and T (degC, cell surface):
-  C1ch / C1dc   1C constant-current charge / discharge (2.7-4.2 V)
-  OCVch / OCVdc pseudo-OCV charge / discharge at C/24 (2.7-4.2 V)
-There is no current channel; current is dq/dt.
-
-One "point" = one characterisation (cell, cycle). Capacity = charge passed in the
-1C discharge (C1dc). Some points were never recorded (e.g. cycles 1500, 1700, 3400,
-4700, 4900 in every cell); they are listed, not filled.
-
-Outputs: results/oxford_points.csv   one row per (cell, cycle): capacities from C1dc,
-                                     OCVdc and C1ch, record durations, temperatures
-         results/oxford_summary.csv  per cell: points, cycle range, missing points,
-                                     capacity range
-         results/oxford_capacity.png capacity vs cycle
-Usage:   python src/load_oxford.py
-Other scripts call load_points() for the raw curves.
-"""
 from pathlib import Path
 
 import matplotlib
