@@ -1,38 +1,3 @@
-"""Health features from the Oxford 1C charge curves (C1ch), per characterisation point.
-
-Same features and window rules as src/features.py (NASA), applied to this cell:
-  dt_cc_s        time for V to rise from the start voltage to the end voltage.
-  ica_peak_AhV,  height and voltage of the smoothed dQ/dV max in the ICA window
-  ica_peak_V     (same grid step and smoothing as NASA; Q is the logged charge q).
-  dTdt_max_Kmin  max temperature rise rate in the first DTDT_WINDOW_S of the charge
-                 (NASA's function and constants). NaN when the C1ch temperature is
-                 outside load_oxford.T_SANE_C (sensor fault).
-No r0: every C1ch starts 0.001-0.051 s after the 1C discharge ends, with no rest,
-so the voltage step at charge start mixes the -1C -> +1C current reversal with the
-discharge's polarisation; there is no relaxed voltage to take the step from.
-C1ch is CC throughout (current 0.74 A up to the 4.2 V end, no CV), so the whole
-record is the CC phase.
-
-Window rules (curve shape and coverage only, never capacity; pooled over all cells,
-like NASA):
-  main peak      global dQ/dV max of each C1ch in MAIN_PEAK_SEARCH_V.
-  ICA window     [5th pct of main-peak voltage - ICA_MARGIN_V, 95th pct + ICA_MARGIN_V],
-                 rounded outward to WINDOW_STEP_V. NASA's 3.90-4.15 V window spans its
-                 peak's 3.97-4.09 V percentile range with 0.06-0.07 V margins.
-  dt_cc end      "just past the main dQ/dV peak, below the cut-off": the 95th pct of
-                 main-peak voltage rounded up to WINDOW_STEP_V. (NASA's 4.05 V was set
-                 by eye and lies inside its peak range, 3.97-4.09 V; this states the
-                 rule explicitly instead.)
-  dt_cc start    NASA's coverage rule: lowest candidate in the NASA grid
-                 (features.DT_CC_START_GRID_V) giving dt_cc on >= 90% of points in
-                 every cell.
-
-Outputs: results/oxford_features.csv, results/oxford_feature_corr.csv,
-         results/oxford_dt_cc_start_coverage.csv,
-         results/oxford_feature_window_sensitivity.csv, results/oxford_windows.csv,
-         results/oxford_features.png, results/oxford_features_notes.md
-Usage:   python src/oxford_features.py   (after src/load_oxford.py)
-"""
 from pathlib import Path
 
 import matplotlib
