@@ -1,26 +1,3 @@
-"""Health features from the NASA charge curves (run src/load_nasa.py first).
-
-Per valid charge cycle:
-  dt_cc_s        time for V to rise from the dt_cc start voltage to DT_CC_END_V in
-                 the CC phase (NaN if CC starts above the start voltage). The start
-                 voltage is chosen by coverage, see choose_dt_cc_start().
-  ica_peak_AhV,  height and voltage of the dQ/dV max in ICA_WINDOW_V, from the
-  ica_peak_V     CC phase after Gaussian smoothing (NaN if CC starts above the window)
-  dTdt_max_Kmin  max temperature rise rate in the first DTDT_WINDOW_S of CC
-  r0_ohm         (V_cc0 - V_rest) / (I_cc0 - I_rest) across the step from rest to
-                 CC current at charge start. The two samples are seconds apart
-                 (see features_notes.md), so this includes fast polarisation, not
-                 only the pure ohmic drop.
-Extra model inputs (charge-start context; r0 and dTdt_max depend on them, see the
-B0018 check):
-  charge_rest_s, charge_T_start_C, short_rest, impedance_before_charge
-
-Outputs: results/nasa_features.csv, results/nasa_feature_corr.csv,
-         results/dt_cc_start_coverage.csv, results/feature_window_sensitivity.csv,
-         results/b0018_cluster_check.csv, results/features_notes_stats.csv,
-         results/nasa_features.png, results/features_notes.md
-Usage:   python src/features.py
-"""
 from pathlib import Path
 
 import matplotlib
