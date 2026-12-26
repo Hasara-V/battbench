@@ -1,9 +1,3 @@
-"""Write results/findings.md: a plain summary of every experiment so far.
-
-Every number is read from results/*.csv at run time; nothing is typed in by hand.
-Win/loss statements are computed from the same numbers. Rerun after any result changes:
-    python src/findings.py
-"""
 from pathlib import Path
 
 import pandas as pd
