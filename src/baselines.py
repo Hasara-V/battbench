@@ -1,19 +1,3 @@
-"""Data-driven baselines for next-cycle capacity: RF, 1D-CNN, LSTM, GRU.
-
-Leave-one-cell-out over CELLS, SEEDS seeds each, for every feature set in
-dataset.FEATURE_SETS. Neural nets train for at most MAX_EPOCHS with early stopping
-on the validation windows (training cells only, see dataset.py) and keep the best
-weights. The random forest has no early stopping and fits train + validation
-windows (flattened). The test cell is never used for fitting, scaling or stopping.
-
-Outputs: results/baselines_runs.csv         one row per model/feature set/cell/seed
-         results/baselines.csv              mean and std over seeds
-         results/baselines_predictions.csv  test predictions per seed
-         results/baselines_pred_vs_true.png      (main set, physics_valid)
-         results/baselines_pred_vs_true_all.png  (ablation, all inputs)
-Usage:   python src/baselines.py [--sets physics_valid ...]
-         Runs for sets not given are kept from the existing results files.
-"""
 import random
 import time
 from pathlib import Path
